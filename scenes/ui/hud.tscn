@@ -1,0 +1,5 @@
+[gd_scene format=3 uid="uid://cxwos6bh378yt"]
+
+[node name="Hud" type="Node2D" unique_id=188594606]
+
+[node name="CanvasGroup" type="CanvasGroup" parent="." unique_id=1114935278]

@@ -1,0 +1,29 @@
+[gd_scene format=3 uid="uid://c7wfk5yo3qh2y"]
+
+[ext_resource type="Texture2D" uid="uid://cbsl2n1qvbqbf" path="res://bckgroung.png" id="1_i6ag7"]
+[ext_resource type="PackedScene" uid="uid://c2om2006gcaqy" path="res://scenes/ships/PlayerShip.tscn" id="2_n7jlr"]
+[ext_resource type="Texture2D" uid="uid://2igyqqfa7swj" path="res://speed.png" id="3_jskpa"]
+
+[node name="StarSystems" type="Node2D" unique_id=426678224]
+
+[node name="Parallax2D" type="Parallax2D" parent="." unique_id=2103129251]
+repeat_size = Vector2(1280, 720)
+repeat_times = 6
+
+[node name="Bckgroung" type="Sprite2D" parent="Parallax2D" unique_id=1342533905]
+z_index = -10
+texture_filter = 1
+texture_repeat = 2
+position = Vector2(0, -4)
+texture = ExtResource("1_i6ag7")
+
+[node name="PlayerShip" parent="." unique_id=57422181 instance=ExtResource("2_n7jlr")]
+
+[node name="HUD" type="CanvasLayer" parent="." unique_id=1057471585]
+layer = 10
+follow_viewport_scale = 15.388
+
+[node name="Speed" type="Sprite2D" parent="HUD" unique_id=622306282]
+texture_filter = 1
+position = Vector2(90, 59)
+texture = ExtResource("3_jskpa")

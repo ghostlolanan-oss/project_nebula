@@ -1,0 +1,11 @@
+[gd_scene format=3 uid="uid://dsb4k6tkt8mey"]
+
+[ext_resource type="Script" uid="uid://b5wwjl686dyga" path="res://UniverseGenerator.gd" id="1_bugjx"]
+[ext_resource type="Script" uid="uid://cawh2imr5abmu" path="res://map.gd" id="2_7jnuu"]
+
+[node name="UniverseGenerator" type="Node2D" unique_id=599791924]
+script = ExtResource("1_bugjx")
+
+[node name="TextureRect" type="TextureRect" parent="." unique_id=2017849371]
+texture_filter = 1
+script = ExtResource("2_7jnuu")
