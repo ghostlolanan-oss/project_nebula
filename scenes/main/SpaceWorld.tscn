@@ -24,6 +24,8 @@ texture = ExtResource("2_68saa")
 [node name="WorldContainer" type="Node2D" parent="." unique_id=715414224]
 z_index = -1
 
+[node name="GalaxyContainer" type="Node2D" parent="." unique_id=605041161]
+
 [node name="PlayerShip" parent="." unique_id=57422181 instance=ExtResource("2_3fcyd")]
 
 [node name="HUD" type="CanvasLayer" parent="." unique_id=956666908]
