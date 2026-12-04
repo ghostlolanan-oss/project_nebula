@@ -3,7 +3,7 @@ extends TextureRect
 @export var display_size: Vector2 = Vector2(200, 200)
 
 # World units represented by the entire radar width.
-@export var radar_range: float = 100000.0
+@export var radar_range: float = 300000.0
 
 var ship_ref: Node2D
 var system_markers: Array[Node2D] = []

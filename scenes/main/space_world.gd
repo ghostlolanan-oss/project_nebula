@@ -4,10 +4,49 @@ extends Node2D
 @onready var world_container: Node2D = $WorldContainer
 @onready var player_ship: CharacterBody2D = $PlayerShip
 @onready var minimap: TextureRect = $HUD/MinimapDisplay
+const ASTEROID_SCENE = preload("res://Asteroid.tscn")
 
 var placeholder_textures := {}
 var active_system_origin := Vector2.ZERO
 var galaxy_markers: Array[Node2D] = []
+
+func spawn_test_asteroid_field() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+
+	var asteroid_count := 15
+	var spawn_radius := 2500.0
+
+	for i in range(asteroid_count):
+		var asteroid := ASTEROID_SCENE.instantiate() as Asteroid
+
+		if asteroid == null:
+			continue
+
+		# Random position around player
+		var angle := rng.randf_range(0.0, TAU)
+		var distance := rng.randf_range(700.0, spawn_radius)
+
+		var offset := Vector2.RIGHT.rotated(angle) * distance
+
+		# Add asteroid to the world
+		world_container.add_child(asteroid)
+
+		asteroid.global_position = player_ship.global_position + offset
+
+		# Random asteroid size
+		asteroid.asteroid_radius = rng.randf_range(55.0, 120.0)
+		asteroid.health = 30.0
+		asteroid.asteroid_seed = rng.randi()
+
+		# Random movement
+		var drift := Vector2.RIGHT.rotated(
+			rng.randf_range(0.0, TAU)
+		)
+
+		asteroid.linear_velocity = drift * rng.randf_range(10.0, 45.0)
+
+	print("Spawned ", asteroid_count, " test asteroids")
 
 func _ready() -> void:
 	_build_placeholder_textures()
@@ -29,6 +68,7 @@ func _ready() -> void:
 	var target_system: Dictionary = galaxy_data["systems"][1]
 
 	load_star_system(target_system)
+	spawn_test_asteroid_field()
 
 # --------------------------------------------------
 # GALAXY MARKER GENERATION

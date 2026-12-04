@@ -5,6 +5,7 @@ extends CharacterBody2D
 @export var max_speed: float = 500.0
 @export var drag: float = 0.985
 @export var braking_strength: float = 4.0
+const PROJECTILE_SCENE = preload("res://Projectile.tscn")
 
 var cam: Camera2D
 
@@ -52,8 +53,21 @@ func _physics_process(delta: float) -> void:
 	# Apply braking
 	if Input.is_action_pressed("brake"):
 		velocity = velocity.move_toward(Vector2.ZERO, braking_strength * 100.0 * delta)
+		
+	if Input.is_action_just_pressed("fire"):
+		shoot()
 	else:
 		velocity *= pow(drag, delta * 60.0)
 
 	velocity = velocity.limit_length(max_speed)
 	move_and_slide()
+	
+func shoot() -> void:
+	var projectile = PROJECTILE_SCENE.instantiate()
+
+	var direction := Vector2.UP.rotated(rotation)
+
+	get_tree().current_scene.add_child(projectile)
+
+	projectile.global_position = global_position + direction * 35.0
+	projectile.direction = direction

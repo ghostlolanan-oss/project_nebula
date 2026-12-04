@@ -1,0 +1,18 @@
+[gd_scene format=3 uid="uid://da3mqrmo8pksu"]
+
+[ext_resource type="Script" uid="uid://d12ho3w1ymv7m" path="res://asteroid.gd" id="1_u87q6"]
+
+[sub_resource type="ConvexPolygonShape2D" id="ConvexPolygonShape2D_fpfgm"]
+
+[node name="Asteroid" type="RigidBody2D" unique_id=1061235946]
+mass = 10.0
+gravity_scale = 0.0
+angular_damp = 0.5
+script = ExtResource("1_u87q6")
+
+[node name="Polygon2D" type="Polygon2D" parent="." unique_id=855704323]
+z_index = 2
+color = Color(0.4910804, 0.24173498, 0.13932446, 1)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=857516285]
+shape = SubResource("ConvexPolygonShape2D_fpfgm")
