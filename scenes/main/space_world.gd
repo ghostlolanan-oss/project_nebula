@@ -5,7 +5,21 @@ extends Node2D
 @onready var player_ship: CharacterBody2D = $PlayerShip
 @onready var minimap: TextureRect = $HUD/MinimapDisplay
 const ASTEROID_SCENE = preload("res://Asteroid.tscn")
+const CELESTIAL_BODY_SCENE = preload("res://scenes/celestial_body.tscn")
+const PROCEDURAL_TYPES := ["earth_like", "moon", "ice", "lava", "desert", "gas_giant", "red_dwarf", "neutron_star", "black_hole"]
+const MARKER_BODY := {
+	"yellow_star_system": "yellow_star",
+	"red_dwarf_system": "red_dwarf",
+	"black_hole_system": "black_hole",
+}
 
+@export var system_load_radius: float = 3600.0
+@export var system_unload_radius: float = 5200.0
+@export var streaming_interval: float = 0.25
+
+var system_records: Array = []
+var loaded_systems: Dictionary = {}
+var streaming_timer: float = 0.0
 var placeholder_textures := {}
 var active_system_origin := Vector2.ZERO
 var galaxy_markers: Array[Node2D] = []
@@ -48,53 +62,100 @@ func spawn_test_asteroid_field() -> void:
 
 	print("Spawned ", asteroid_count, " test asteroids")
 
+
 func _ready() -> void:
-	_build_placeholder_textures()
 
 	UniverseGenerator.set_universe_seed(98765)
 
-	var galaxy_data := UniverseGenerator.generate_galaxy_data(0, 45)
+	var galaxy_data: Dictionary = UniverseGenerator.generate_galaxy_data(
+		0,
+		45
+	)
 
-	# Generate all galaxy markers
-	_spawn_galaxy_markers(galaxy_data["systems"])
+	system_records = galaxy_data["systems"]
 
-	# Give the minimap all galaxy markers and the player reference
+	# Generate star-system markers and galactic core.
+	_spawn_galaxy_markers(
+		system_records,
+		galaxy_data["core"]
+	)
+
 	minimap.setup_minimap(player_ship)
 	minimap.set_system_markers(galaxy_markers)
 
-	print("Galaxy generated: ", galaxy_data["systems"].size(), " systems")
+	# Start near the second generated system.
+	var starting_system: Dictionary = system_records[1]
 
-	# Select a star system (index 0 is the jump gate)
-	var target_system: Dictionary = galaxy_data["systems"][1]
+	player_ship.global_position = (
+		starting_system["world_pos"] +
+		Vector2(450.0, 0.0)
+	)
 
-	load_star_system(target_system)
+	# Load systems around the player.
+	_update_system_streaming()
+
 	spawn_test_asteroid_field()
+
+	print("Galaxy generated: ", system_records.size(), " systems")
+	
+	
 
 # --------------------------------------------------
 # GALAXY MARKER GENERATION
 # --------------------------------------------------
 
-func _spawn_galaxy_markers(systems: Array) -> void:
+
+
+func _spawn_galaxy_markers(
+	systems: Array,
+	core: Dictionary
+) -> void:
+
 	galaxy_markers.clear()
 
 	for system in systems:
+
 		var marker := Node2D.new()
 
-		marker.name = system["type"] + "_" + str(system["system_seed"])
+		marker.name = (
+			system["type"] + "_" +
+			str(system["system_seed"])
+		)
+
 		marker.position = system["world_pos"]
 		marker.z_index = -10
 
 		var sprite := Sprite2D.new()
+
 		sprite.texture = _get_marker_texture(system["type"])
 		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
-		var target_size: float = system["size_px"]
-		sprite.scale = Vector2.ONE * (target_size / 8.0)
+		sprite.scale = Vector2.ONE * (
+			float(system["size_px"]) / 8.0
+		)
 
 		marker.add_child(sprite)
-		galaxy_container.add_child(marker)
 
+		galaxy_container.add_child(marker)
 		galaxy_markers.append(marker)
+
+	# Create the galactic black hole.
+	var core_node := Node2D.new()
+
+	core_node.name = "GalacticCore"
+	core_node.position = core["world_pos"]
+	core_node.z_index = -10
+
+	var black_hole := CELESTIAL_BODY_SCENE.instantiate() as CelestialBody
+
+	core_node.add_child(black_hole)
+
+	black_hole.setup(core, Vector2.ZERO)
+
+	galaxy_container.add_child(core_node)
+
+	galaxy_container.visible = true
+	
 
 
 func _get_marker_texture(system_type: String) -> Texture2D:
@@ -102,11 +163,11 @@ func _get_marker_texture(system_type: String) -> Texture2D:
 
 	match system_type:
 		"yellow_star_system":
-			color = Color(1.0, 0.85, 0.0)
+			color = Color(1.0, 0.851, 0.0, 0.0)
 		"red_dwarf_system":
-			color = Color(1.0, 0.0, 0.0)
+			color = Color(1.0, 0.0, 0.0, 0.0)
 		"black_hole_system":
-			color = Color(0.6, 0.0, 1.0)
+			color = Color(0.6, 0.0, 1.0, 0.0)
 		"jump_gate":
 			color = Color(0.0, 1.0, 1.0)
 
@@ -115,90 +176,63 @@ func _get_marker_texture(system_type: String) -> Texture2D:
 
 	return ImageTexture.create_from_image(img)
 
-
-# --------------------------------------------------
-# STAR SYSTEM LOADING
-# --------------------------------------------------
-
-func load_star_system(system_record: Dictionary) -> void:
-
-	# Clear previously loaded detailed objects
-	for child in world_container.get_children():
-		child.queue_free()
-
-	var system_seed: int = system_record["system_seed"]
-
-	# Generate local system data
-	var system_data := UniverseGenerator.generate_system_data(system_seed)
-
-	var bodies: Array[Dictionary] = system_data["bodies"]
-
-	# Align the local system centre with its galaxy position
-	active_system_origin = (
-		system_record["world_pos"] - Vector2(32000.0, 32000.0)
-	)
-
-
-	# Spawn celestial bodies
-	for body in bodies:
-		_spawn_celestial_body(body)
-
-	# Spawn ship near the central star
-	player_ship.global_position = (
-		active_system_origin + Vector2(36500.0, 32000.0)
-	)
-
-	print("Loaded system: ", system_seed)
-	print("Celestial bodies: ", bodies.size())
-	print("System origin: ", active_system_origin)
-
-
 # --------------------------------------------------
 # CELESTIAL BODY SPAWNING
 # --------------------------------------------------
 
-func _spawn_celestial_body(body_data: Dictionary) -> void:
-
+func _spawn_celestial_body(
+	body_data: Dictionary,
+	system_root: Node2D,
+	system_center: Vector2
+) -> void:
+	
 	var body_type: String = body_data["type"]
 	var local_position: Vector2 = body_data["world_pos"]
 	var target_size: float = body_data["size_px"]
-
 	var body_node := Node2D.new()
-
 	body_node.name = body_type + "_" + str(body_data["seed"])
-
-	# Convert local system coordinates to galaxy coordinates
-	body_node.position = active_system_origin + local_position
-
-	var sprite := Sprite2D.new()
-	sprite.texture = placeholder_textures.get(
-		body_type,
-		placeholder_textures["mercury_like"]
-	)
-
-	var tex_size := float(sprite.texture.get_width())
-	var scale_factor := target_size / tex_size
-
-	sprite.scale = Vector2.ONE * scale_factor
-	body_node.add_child(sprite)
-
-	# Interaction detection
+	
+	body_node.position = local_position
+	
+	if CelestialBody.RECIPES.has(body_type):
+		
+		var dir_to_star = (
+			system_center - local_position
+		).normalized()
+		
+		var planet = CELESTIAL_BODY_SCENE.instantiate() as CelestialBody
+		body_node.add_child(planet)
+		planet.setup(body_data, dir_to_star)
+		
+	else:
+		var sprite := Sprite2D.new()
+		
+		sprite.texture = placeholder_textures.get(
+			body_type,
+			placeholder_textures.get("mercury_like")
+		)
+		
+		if sprite.texture != null:
+			sprite.scale = Vector2.ONE * (
+				target_size / float(sprite.texture.get_width())
+			)
+			
+		body_node.add_child(sprite)
+		
 	var interact_area := Area2D.new()
 	var col_shape := CollisionShape2D.new()
 	var circle := CircleShape2D.new()
-
+	
 	circle.radius = (target_size * 0.5) + 120.0
 	col_shape.shape = circle
-
 	interact_area.add_child(col_shape)
-
+	
 	interact_area.body_entered.connect(
 		_on_body_approached.bind(body_data)
 	)
-
+	
 	body_node.add_child(interact_area)
-
-	world_container.add_child(body_node)
+	system_root.add_child(body_node)
 
 
 func _on_body_approached(
@@ -213,31 +247,87 @@ func _on_body_approached(
 			" | Seed: ",
 			body_data["seed"]
 		)
+		
+
+func _process(delta: float) -> void:
+	
+	streaming_timer += delta
+	
+	if streaming_timer >= streaming_interval:
+		streaming_timer = 0.0
+		_update_system_streaming()
 
 
-# --------------------------------------------------
-# PLACEHOLDER TEXTURES
-# --------------------------------------------------
+func _update_system_streaming() -> void:
+	
+	var player_position = player_ship.global_position
+	
+	for system in system_records:
+		
+		var system_position: Vector2 = system["world_pos"]
+		var system_seed: int = system["system_seed"]
+		var distance = player_position.distance_to(
+			system_position
+		)
+		
+		var is_loaded = loaded_systems.has(system_seed)
+		
+		# Load systems when approaching.
+		if not is_loaded and distance <= system_load_radius:
+			_load_star_system(system)
+		
+		# Unload systems when sufficiently far away.
+		elif is_loaded and distance >= system_unload_radius:
+			
+			_unload_star_system(system_seed)
 
-func _build_placeholder_textures() -> void:
 
-	var colors := {
-		"neutron_star": Color(0.2, 0.5, 1.0),
-		"red_dwarf": Color(1.0, 0.25, 0.2),
-		"earth_like": Color(0.2, 0.85, 0.35),
-		"mercury_like": Color(0.95, 0.8, 0.2),
-		"moon": Color(0.75, 0.75, 0.8)
-	}
 
-	for key in colors:
-		var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-		img.fill(Color(0, 0, 0, 0))
+func _load_star_system(system_record: Dictionary) -> void:
 
-		var center := Vector2(32, 32)
+	var system_seed: int = system_record["system_seed"]
 
-		for x in range(64):
-			for y in range(64):
-				if Vector2(x, y).distance_to(center) <= 30.0:
-					img.set_pixel(x, y, colors[key])
+	if loaded_systems.has(system_seed):
+		return
 
-		placeholder_textures[key] = ImageTexture.create_from_image(img)
+	var system_data: Dictionary = UniverseGenerator.generate_system_data(
+		system_seed,
+		system_record["type"]
+	)
+
+	var center: Vector2 = UniverseGenerator.get_system_center()
+
+	var system_root := Node2D.new()
+
+	system_root.name = "System_" + str(system_seed)
+
+	system_root.position = (
+		system_record["world_pos"] - center
+	)
+
+	world_container.add_child(system_root)
+
+	# Register before generating bodies.
+	loaded_systems[system_seed] = system_root
+
+	for body in system_data["bodies"]:
+
+		_spawn_celestial_body(
+			body,
+			system_root,
+			center
+		)
+
+	print("Loaded system: ", system_seed)
+	print("Celestial bodies: ", system_data["bodies"].size())
+
+
+func _unload_star_system(system_seed: int) -> void:
+	if not loaded_systems.has(system_seed):
+		return
+		
+	var system_root: Node2D = loaded_systems[system_seed]
+	system_root.queue_free()
+	loaded_systems.erase(system_seed)
+	print("Unloaded system: ", system_seed)
+	

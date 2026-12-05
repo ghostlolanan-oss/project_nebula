@@ -1,0 +1,298 @@
+class_name CelestialBody
+extends Node2D
+## One script for every body: planets, moons, stars, black holes.
+## The scene is just this node. All layers (Sprite2D + ShaderMaterial) are built in setup().
+
+@export_group("Look")
+@export var pixel_world_size: float = 0.5   # world units per art pixel (bigger = chunkier)
+@export var min_pixels: float = 240.0
+@export var max_pixels: float = 300.0
+@export var light_distance: float = 0.35    # how far the light sits from the centre (0-0.5)
+
+@export_group("Editor preview (F6)")
+@export var preview_type: String = ""       # e.g. lava, ice, gas_giant, red_dwarf, black_hole
+@export var preview_size_px: float = 300.0
+
+const SHADER_DIR := "res://shaders/"
+
+# Each recipe = list of layers (bottom -> top) + palettes.
+# layer keys: shader, scale, pal, lit, animate, shift_scale, seed_offset,
+#             time_k, time_mult, params (fixed), rand (param -> [min, max])
+const RECIPES: Dictionary = {
+	"mercury_like": {
+		"hue_range": 0.5, "sat_mul": 0.6,
+		"palettes": {
+			"ground": ["a3a7c2", "4c6885", "3a3f5e"],
+			"craters": ["4c6885", "3a3f5e"],
+		},
+		"layers": [
+			{"shader": "NoAtmosphere", "pal": "ground",
+			 "params": {"time_speed": 0.4, "dither_size": 2.0, "light_border_1": 0.615, "light_border_2": 0.729, "OCTAVES": 4, "should_dither": true},
+			 "rand": {"size": [6.0, 10.0]}},
+			{"shader": "Craters", "pal": "craters",
+			 "params": {"time_speed": 0.001, "light_border": 0.465},
+			 "rand": {"size": [4.0, 7.0]}},
+		],
+	},
+	"moon": {"inherit": "mercury_like", "hue_range": 0.0, "sat_mul": 0.08},
+
+	"lava": {
+		"hue_range": 0.03, "sat_mul": 1.0,
+		"palettes": {
+			"ground": ["8f4d57", "52333f", "3d2936"],
+			"craters": ["52333f", "3d2936"],
+			"rivers": ["ff8933", "e64539", "ad2f45"],
+		},
+		"layers": [
+			{"shader": "NoAtmosphere", "pal": "ground",
+			 "params": {"time_speed": 0.2, "dither_size": 2.0, "light_border_1": 0.4, "light_border_2": 0.6, "OCTAVES": 3, "should_dither": true},
+			 "rand": {"size": [8.0, 12.0]}},
+			{"shader": "Craters", "pal": "craters",
+			 "params": {"time_speed": 0.2, "light_border": 0.4},
+			 "rand": {"size": [3.0, 5.0]}},
+			{"shader": "Rivers", "pal": "rivers",
+			 "params": {"time_speed": 0.2, "light_border_1": 0.019, "light_border_2": 0.036, "OCTAVES": 4},
+			 "rand": {"size": [8.0, 12.0], "river_cutoff": [0.5, 0.62]}},
+		],
+	},
+
+	"desert": {
+		"hue_range": 0.06, "sat_mul": 1.0,
+		"palettes": {"land": ["ff8933", "e64539", "ad2f45", "52333f", "3d2936"]},
+		"layers": [
+			{"shader": "DryTerran", "pal": "land",
+			 "params": {"light_distance1": 0.362, "light_distance2": 0.525, "time_speed": 0.1, "dither_size": 2.0, "n_colors": 5, "OCTAVES": 3, "should_dither": true},
+			 "rand": {"size": [6.0, 10.0]}},
+		],
+	},
+
+	"earth_like": {
+		"hue_range": 0.1, "sat_mul": 1.0,
+		"palettes": {
+			"water": ["92e8c0", "4fa4b8", "2c354d"],
+			"land": ["c8d45d", "63ab3f", "2f5753", "283540"],
+			"clouds": ["dfe0e8", "a3a7c2", "686f99", "404973"],
+		},
+		"layers": [
+			{"shader": "PlanetUnder", "pal": "water",
+			 "params": {"time_speed": 0.1, "dither_size": 2.0, "light_border_1": 0.4, "light_border_2": 0.6, "OCTAVES": 3, "should_dither": true},
+			 "rand": {"size": [4.0, 7.0]}},
+			{"shader": "PlanetLandmass", "pal": "land",
+			 "params": {"time_speed": 0.2, "dither_size": 2.0, "light_border_1": 0.32, "light_border_2": 0.534, "OCTAVES": 6},
+			 "rand": {"size": [3.0, 6.0], "land_cutoff": [0.58, 0.68]}},
+			{"shader": "Clouds", "pal": "clouds", "shift_scale": 0.0,
+			 "params": {"time_speed": 0.47, "stretch": 2.0, "cloud_curve": 1.3, "light_border_1": 0.52, "light_border_2": 0.62, "OCTAVES": 2},
+			 "rand": {"size": [6.0, 9.0], "cloud_cover": [0.3, 0.55]}},
+		],
+	},
+
+	"ice": {
+		"hue_range": 0.04, "sat_mul": 1.0,
+		"palettes": {
+			"land": ["faffff", "c7d4e1", "928fb8"],
+			"lakes": ["4fa4b8", "4c6885", "3a3f5e"],
+			"clouds": ["e1f2ff", "c0e3ff", "5e70a5", "404973"],
+		},
+		"layers": [
+			{"shader": "PlanetUnder", "pal": "land",
+			 "params": {"time_speed": 0.25, "dither_size": 2.0, "light_border_1": 0.48, "light_border_2": 0.632, "size": 8.0, "OCTAVES": 2, "should_dither": true}},
+			{"shader": "IceLand", "pal": "lakes",
+			 "params": {"time_speed": 0.2, "light_border_1": 0.024, "light_border_2": 0.047, "OCTAVES": 3},
+			 "rand": {"size": [8.0, 12.0], "lake_cutoff": [0.5, 0.6]}},
+			{"shader": "Clouds", "pal": "clouds", "shift_scale": 0.0,
+			 "params": {"time_speed": 0.1, "stretch": 2.5, "cloud_curve": 1.3, "light_border_1": 0.566, "light_border_2": 0.781, "size": 4.0, "OCTAVES": 4},
+			 "rand": {"cloud_cover": [0.4, 0.6]}},
+		],
+	},
+
+	"gas_giant": {
+		"hue_range": 0.5, "sat_mul": 1.0,
+		"palettes": {
+			"base": ["3b2027", "3b2027", "000000", "21181b"],
+			"bands": ["f0b541", "cf752b", "ab5130", "7d3833"],
+		},
+		"layers": [
+			{"shader": "GasPlanet", "pal": "base", "seed_offset": 0.0,
+			 "params": {"cloud_cover": 0.0, "time_speed": 0.7, "stretch": 1.0, "cloud_curve": 1.3, "light_border_1": 0.692, "light_border_2": 0.666, "size": 9.0, "OCTAVES": 5}},
+			{"shader": "GasPlanet", "pal": "bands", "seed_offset": 0.0,
+			 "params": {"time_speed": 0.47, "stretch": 1.0, "cloud_curve": 1.3, "light_border_1": 0.439, "light_border_2": 0.746, "size": 9.0, "OCTAVES": 5},
+			 "rand": {"cloud_cover": [0.45, 0.6]}},
+		],
+	},
+
+	# ---- Stars: Blobs (glow) 2x, Star (disc) 1x, Flares 2x ----
+	"yellow_star": {
+		"hue_range": 0.0, "sat_mul": 1.0,
+		"palettes": {
+			"blobs": ["ffffe4"],
+			"star": ["f5ffe8", "ffd832", "ff823b", "7c191a"],
+			"flares": ["ffd832", "f5ffe8"],
+		},
+		"layers": [
+			{"shader": "StarBlobs", "pal": "blobs", "scale": 2.0, "lit": false, "time_k": 0.01,
+			 "params": {"time_speed": 0.05, "circle_amount": 2.0, "circle_size": 1.0, "size": 4.93, "OCTAVES": 4}},
+			{"shader": "Star", "pal": "star", "lit": false, "time_k": 0.005,
+			 "params": {"time_speed": 0.05, "n_colors": 4, "should_dither": true, "size": 4.463, "OCTAVES": 4, "TILES": 1.0}},
+			{"shader": "StarFlares", "pal": "flares", "scale": 2.0, "lit": false, "time_k": 0.015,
+			 "params": {"time_speed": 0.05, "should_dither": true, "storm_width": 0.3, "storm_dither_width": 0.0, "scale": 1.0, "circle_amount": 2.0, "circle_scale": 1.0, "size": 1.6, "OCTAVES": 4}},
+		],
+	},
+	"red_dwarf": {
+		"inherit": "yellow_star",
+		"palettes": {
+			"blobs": ["ffe0c4"],
+			"star": ["ffe3c8", "ff7a3d", "c2282a", "4d0f1c"],
+			"flares": ["ff7a3d", "ffe3c8"],
+		},
+	},
+	"neutron_star": {
+		"inherit": "yellow_star",
+		"palettes": {
+			"blobs": ["e6f6ff"],
+			"star": ["f5ffff", "9fe3ff", "3f8cff", "12275c"],
+			"flares": ["77d6ff", "f5ffff"],
+		},
+	},
+
+	"black_hole": {
+		"hue_range": 0.0, "sat_mul": 1.0,
+		"palettes": {
+			"core": ["272736", "ffffeb", "ed7b39"],
+			"disk": ["ffffeb", "fff540", "ffb84a", "ed7b39", "bd4035"],
+		},
+		"layers": [
+			{"shader": "BlackHole", "pal": "core", "lit": false, "animate": false,
+			 "params": {"radius": 0.247, "light_width": 0.028}},
+			{"shader": "BlackHoleRing", "pal": "disk", "scale": 3.0, "lit": false, "time_mult": 1.2566,
+			 "params": {"rotation": 0.766, "light_origin": Vector2(0.607, 0.444), "time_speed": 0.2, "disk_width": 0.065, "ring_perspective": 14.0, "should_dither": true, "n_colors": 5, "size": 6.598, "OCTAVES": 3}},
+		],
+	},
+}
+
+static var _white_tex: ImageTexture
+static var _shader_cache: Dictionary = {}
+
+var _anim: Array = []   # [ShaderMaterial, time multiplier]
+var _time: float = 0.0
+var _built: bool = false
+
+
+func _ready() -> void:
+	if _built or preview_type == "":
+		return
+	position = get_viewport_rect().size * 0.5
+	setup({"type": preview_type, "seed": 12345, "size_px": preview_size_px}, Vector2(-1.0, -1.0).normalized())
+
+
+# body: dictionary from UniverseGenerator. dir_to_star: normalized direction body -> star.
+func setup(body: Dictionary, dir_to_star: Vector2) -> void:
+	var type: String = body["type"]
+	if not RECIPES.has(type):
+		type = "mercury_like"
+
+	var recipe: Dictionary = RECIPES[type]
+	var layout: Dictionary = recipe
+	if recipe.has("inherit"):
+		layout = RECIPES[recipe["inherit"]]
+
+	var palettes: Dictionary = recipe.get("palettes", layout.get("palettes", {}))
+	var hue_range: float = recipe.get("hue_range", layout.get("hue_range", 0.0))
+	var sat_mul: float = recipe.get("sat_mul", layout.get("sat_mul", 1.0))
+	var layers: Array = layout["layers"]
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(body["seed"])
+
+	var size_px: float = float(body["size_px"])
+	var base_pixels: float = clampf(roundf(size_px / pixel_world_size), min_pixels, max_pixels)
+	var hue_shift: float = rng.randf_range(-1.0, 1.0) * hue_range
+	var base_seed: float = rng.randf_range(1.0, 10.0)
+	var tilt: float = rng.randf_range(0.0, 6.28)
+	var light: Vector2 = Vector2(0.5, 0.5) + dir_to_star * light_distance
+
+	var tex: ImageTexture = _get_white_tex()
+
+	for i in layers.size():
+		var def: Dictionary = layers[i]
+		var layer_scale: float = def.get("scale", 1.0)
+		var lit: bool = def.get("lit", true)
+
+		# ---- parameters ----
+		var params: Dictionary = {}
+		params["pixels"] = clampf(base_pixels * layer_scale, 10.0, 300.0)
+		params["time"] = 0.0
+		params["seed"] = 1.0 + fposmod(base_seed + float(def.get("seed_offset", float(i) * 2.3)), 9.0)
+		if lit:
+			params["light_origin"] = light
+			params["rotation"] = tilt
+		params.merge(def.get("params", {}), true)
+
+		var rand_defs: Dictionary = def.get("rand", {})
+		for key in rand_defs:
+			var r: Array = rand_defs[key]
+			var v: float = rng.randf_range(float(r[0]), float(r[1]))
+			if key == "size":
+				v = roundf(v)
+			params[key] = v
+
+		var shift: float = hue_shift * float(def.get("shift_scale", 1.0))
+		params["colors"] = _palette(palettes[def["pal"]], shift, sat_mul)
+
+		# ---- material ----
+		var mat := ShaderMaterial.new()
+		mat.shader = _get_shader(def["shader"])
+		for key in params:
+			mat.set_shader_parameter(key, params[key])
+
+		# ---- sprite ----
+		var sprite := Sprite2D.new()
+		sprite.name = "%s_%d" % [def["shader"], i]
+		sprite.texture = tex
+		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		sprite.scale = Vector2.ONE * size_px * layer_scale
+		sprite.material = mat
+		add_child(sprite)
+
+		# ---- animation speed (same formula PixelPlanets uses) ----
+		if def.get("animate", true):
+			var mult: float = 0.0
+			var ts: float = float(params.get("time_speed", 0.0))
+			if def.has("time_mult"):
+				mult = float(def["time_mult"])
+			elif ts != 0.0:
+				mult = roundf(float(params.get("size", 1.0))) * 2.0 / ts * float(def.get("time_k", 0.02))
+			_anim.append([mat, mult])
+
+	_built = true
+
+
+func _process(delta: float) -> void:
+	_time += delta
+	for entry in _anim:
+		(entry[0] as ShaderMaterial).set_shader_parameter("time", _time * float(entry[1]))
+
+
+func _palette(hexes: Array, shift: float, sat_mul: float) -> PackedColorArray:
+	var out := PackedColorArray()
+	for hex in hexes:
+		var c := Color.html(str(hex))
+		out.append(Color.from_hsv(fposmod(c.h + shift, 1.0), clampf(c.s * sat_mul, 0.0, 1.0), c.v, 1.0))
+	return out
+
+
+static func _get_shader(shader_name: String) -> Shader:
+	if not _shader_cache.has(shader_name):
+		var path: String = SHADER_DIR + shader_name + ".gdshader"
+		if not ResourceLoader.exists(path):
+			push_error("CelestialBody: missing shader file " + path)
+			return null
+		_shader_cache[shader_name] = load(path)
+	return _shader_cache[shader_name]
+
+
+static func _get_white_tex() -> ImageTexture:
+	if _white_tex == null:
+		var img := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+		img.fill(Color.WHITE)
+		_white_tex = ImageTexture.create_from_image(img)
+	return _white_tex
