@@ -173,6 +173,7 @@ static var _white_tex: ImageTexture
 static var _shader_cache: Dictionary = {}
 
 var _anim: Array = []   # [ShaderMaterial, time multiplier]
+var _lit_mats: Array[ShaderMaterial] = []   # layers that react to the star's light direction
 var _time: float = 0.0
 var _built: bool = false
 
@@ -243,6 +244,8 @@ func setup(body: Dictionary, dir_to_star: Vector2) -> void:
 		mat.shader = _get_shader(def["shader"])
 		for key in params:
 			mat.set_shader_parameter(key, params[key])
+		if lit:
+			_lit_mats.append(mat)
 
 		# ---- sprite ----
 		var sprite := Sprite2D.new()
@@ -264,6 +267,13 @@ func setup(body: Dictionary, dir_to_star: Vector2) -> void:
 			_anim.append([mat, mult])
 
 	_built = true
+
+
+# Call this as the body orbits so its day/night side keeps facing the star.
+func set_light_direction(dir_to_star: Vector2) -> void:
+	var light: Vector2 = Vector2(0.5, 0.5) + dir_to_star * light_distance
+	for mat in _lit_mats:
+		mat.set_shader_parameter("light_origin", light)
 
 
 func _process(delta: float) -> void:

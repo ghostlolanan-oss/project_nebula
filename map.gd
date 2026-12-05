@@ -16,6 +16,6 @@ func _ready() -> void:
 	# Test drilling down into the first generated star system
 	if galaxy_data["systems"].size() > 1:
 		var first_star: Dictionary = galaxy_data["systems"][2]
-		var child_system := UniverseGenerator.generate_system_data(first_star["system_seed"])
+		var child_system := UniverseGenerator.generate_system_data(first_star["system_seed"], first_star["type"])
 		print("Drilled into ", first_star["type"], " at galaxy pos ", first_star["world_pos"])
 		print(" -> Contains ", child_system["bodies"].size(), " planets/moons.")

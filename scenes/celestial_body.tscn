@@ -3,7 +3,6 @@
 [ext_resource type="Script" uid="uid://c0jykl0sf7j3m" path="res://celestial_body.gd" id="1_culw3"]
 
 [node name="CelestialBody" type="Node2D" unique_id=2031900402]
-scale = Vector2(20, 20)
 script = ExtResource("1_culw3")
 
 [node name="Ground" type="Sprite2D" parent="." unique_id=909132195]
