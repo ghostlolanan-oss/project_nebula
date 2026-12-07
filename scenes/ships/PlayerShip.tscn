@@ -2,6 +2,7 @@
 
 [ext_resource type="Script" uid="uid://b32yrmsdwhm6h" path="res://scenes/ships/player_ship.gd" id="1_56ra1"]
 [ext_resource type="Texture2D" uid="uid://jcae614o6o27" path="res://ship.png" id="2_fslwh"]
+[ext_resource type="Script" uid="uid://btqjl24qs6std" path="res://scenes/ships/tether_collector.gd" id="3_fslwh"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_fpfgm"]
 radius = 25.0
@@ -18,3 +19,6 @@ position = Vector2(3, -4)
 shape = SubResource("CircleShape2D_fpfgm")
 
 [node name="Camera2D" type="Camera2D" parent="." unique_id=416073162]
+
+[node name="TetherCollector" type="Node2D" parent="." unique_id=172858816]
+script = ExtResource("3_fslwh")

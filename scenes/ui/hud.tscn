@@ -3,3 +3,9 @@
 [node name="Hud" type="Node2D" unique_id=188594606]
 
 [node name="CanvasGroup" type="CanvasGroup" parent="." unique_id=1114935278]
+
+[node name="InventoryUI" type="Control" parent="." unique_id=213113207]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 40.0
+offset_bottom = 40.0

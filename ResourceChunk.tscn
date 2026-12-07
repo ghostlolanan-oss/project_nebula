@@ -1,0 +1,10 @@
+[gd_scene format=3 uid="uid://yeolf2hgegso"]
+
+[ext_resource type="Script" uid="uid://dwk6g5yehvp3h" path="res://resource_chunk.gd" id="1_21p1w"]
+
+[node name="ResourceChunk" type="RigidBody2D" unique_id=436039388]
+script = ExtResource("1_21p1w")
+
+[node name="Polygon2D" type="Polygon2D" parent="." unique_id=1625733130]
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1323238596]

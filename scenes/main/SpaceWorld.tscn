@@ -5,6 +5,7 @@
 [ext_resource type="Texture2D" uid="uid://cbsl2n1qvbqbf" path="res://bckgroung.png" id="2_68saa"]
 [ext_resource type="Script" uid="uid://cbjf7p0ugb8tb" path="res://scenes/main/minimap.gd" id="4_5skwe"]
 [ext_resource type="PackedScene" uid="uid://da3mqrmo8pksu" path="res://Asteroid.tscn" id="5_5kw78"]
+[ext_resource type="Script" uid="uid://bomqvrjqc1xqe" path="res://scripts/inventory_ui.gd" id="6_4sap4"]
 
 [node name="SpaceWorld" type="Node2D" unique_id=176499777]
 script = ExtResource("1_yghvv")
@@ -40,3 +41,10 @@ visible = false
 offset_right = 40.0
 offset_bottom = 40.0
 script = ExtResource("4_5skwe")
+
+[node name="InventoryUI" type="Control" parent="HUD" unique_id=1820626954]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 40.0
+offset_bottom = 40.0
+script = ExtResource("6_4sap4")
