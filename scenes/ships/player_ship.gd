@@ -14,9 +14,6 @@ const PROJECTILE_SCENE = preload("res://Projectile.tscn")
 var cam: Camera2D
 var ship_sprite: Sprite2D
 var bank_blend: float = 0.0 # -1.0 (max left) to +1.0 (max right)
-var _prev_physics_pos: Vector2 = Vector2.ZERO
-var _curr_physics_pos: Vector2 = Vector2.ZERO
-
 
 func _ready() -> void:
 	# Find existing Camera2D child, or create one automatically so zoom works
@@ -30,9 +27,6 @@ func _ready() -> void:
 
 	# Auto-detect your 9-frame Sprite2D for banking animation
 	ship_sprite = get_node_or_null("Sprite2D")
-
-	_prev_physics_pos = global_position
-	_curr_physics_pos = global_position
 
 
 func _input(event: InputEvent) -> void:
@@ -98,12 +92,10 @@ func _physics_process(delta: float) -> void:
 	# 5. Firing
 	if Input.is_action_just_pressed("fire"):
 		shoot()
-
-	# Cache before/after physics positions so render frames interpolate smoothly between 60 Hz ticks
-	_prev_physics_pos = global_position
+	
 	velocity = velocity.limit_length(max_speed)
 	move_and_slide()
-	_curr_physics_pos = global_position
+	
 
 
 func _update_banking_animation(strafe_input: float, delta: float) -> void:
@@ -119,17 +111,3 @@ func shoot() -> void:
 	get_tree().current_scene.add_child(projectile)
 	projectile.global_position = global_position + direction * 35.0
 	projectile.direction = direction
-
-
-func get_interpolated_position() -> Vector2:
-	return _prev_physics_pos.lerp(_curr_physics_pos, Engine.get_physics_interpolation_fraction())
-
-
-func _process(_delta: float) -> void:
-	if ship_sprite == null:
-		return
-	var interp_pos := get_interpolated_position()
-	if cam != null and cam.has_method(&"snap_to_art_grid"):
-		ship_sprite.global_position = cam.snap_to_art_grid(interp_pos)
-	else:
-		ship_sprite.global_position = (interp_pos / 2.0).round() * 2.0

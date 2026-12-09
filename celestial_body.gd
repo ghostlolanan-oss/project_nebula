@@ -4,7 +4,7 @@ extends Node2D
 ## The scene is just this node. All layers (Sprite2D + ShaderMaterial) are built in setup().
 
 @export_group("Look")
-@export var pixel_world_size: float = 0.5   # world units per art pixel (bigger = chunkier)
+@export var pixel_world_size: float = 2.0 # Uniform 2:1 large-body exception (use 1.0 for 1:1)
 @export var min_pixels: float = 240.0
 @export var max_pixels: float = 300.0
 @export var light_distance: float = 0.35    # how far the light sits from the centre (0-0.5)
@@ -12,6 +12,7 @@ extends Node2D
 @export_group("Editor preview (F6)")
 @export var preview_type: String = ""       # e.g. lava, ice, gas_giant, red_dwarf, black_hole
 @export var preview_size_px: float = 300.0
+
 
 const SHADER_DIR := "res://shaders/"
 
@@ -205,7 +206,7 @@ func setup(body: Dictionary, dir_to_star: Vector2) -> void:
 	rng.seed = int(body["seed"])
 
 	var size_px: float = float(body["size_px"])
-	var base_pixels: float = clampf(roundf(size_px / pixel_world_size), min_pixels, max_pixels)
+	var base_pixels: float = maxf(roundf(size_px / pixel_world_size), 32.0)
 	var hue_shift: float = rng.randf_range(-1.0, 1.0) * hue_range
 	var base_seed: float = rng.randf_range(1.0, 10.0)
 	var tilt: float = rng.randf_range(0.0, 6.28)
@@ -220,7 +221,7 @@ func setup(body: Dictionary, dir_to_star: Vector2) -> void:
 
 		# ---- parameters ----
 		var params: Dictionary = {}
-		params["pixels"] = clampf(base_pixels * layer_scale, 10.0, 300.0)
+		params["pixels"] = maxf(roundf(base_pixels * layer_scale), 32.0)
 		params["time"] = 0.0
 		params["seed"] = 1.0 + fposmod(base_seed + float(def.get("seed_offset", float(i) * 2.3)), 9.0)
 		if lit:

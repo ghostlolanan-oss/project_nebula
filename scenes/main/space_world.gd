@@ -30,10 +30,20 @@ const GALAXY_MARKER_SIZE: float = 6000.0
 # Seconds of universe time per real second. 1 = normal; raise it to debug orbits.
 @export var orbit_time_scale: float = 1.0
 
+# ---- Camera Zoom ----
+@export_group("Camera Zoom")
+@export var zoom_in_level: float = 2.0
+@export var default_zoom: float = 1.0
+@export var zoom_out_level: float = 0.5
+
 var universe_time: float = 0.0
 var system_records: Array = []
 var galaxy_markers: Array[Node2D] = []
 var streaming_timer: float = 0.0
+
+var _cam: Camera2D
+var _zoom_levels: Array[float] = []
+var _zoom_index: int = 0
 
 # system_seed -> generated system data. Pure function of the seed, so keeping it
 # is just a cache: bodies keep their identity/appearance no matter how often they
@@ -57,11 +67,24 @@ func _ready() -> void:
 	minimap.setup_minimap(player_ship, self)
 
 	player_ship.global_position = _find_start_position()
+	_setup_camera_zoom()
 
 	_update_streaming()
 	spawn_test_asteroid_field()
 
 	print("Galaxy generated: ", system_records.size(), " systems")
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			step_zoom(1)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			step_zoom(-1)
+	elif event.is_action_pressed("zoom_in"):
+		step_zoom(1)
+	elif event.is_action_pressed("zoom_out"):
+		step_zoom(-1)
 
 
 func _process(delta: float) -> void:
@@ -73,6 +96,47 @@ func _process(delta: float) -> void:
 		streaming_timer = 0.0
 		_update_streaming()
 		_update_live_orbits(true)
+
+
+# --------------------------------------------------
+# FIXED CAMERA ZOOM
+# --------------------------------------------------
+
+func _setup_camera_zoom() -> void:
+	_cam = player_ship.get_node_or_null("Camera2D") as Camera2D
+	if _cam == null:
+		_cam = get_viewport().get_camera_2d()
+
+	var raw: Array[float] = [zoom_out_level, default_zoom, zoom_in_level]
+	raw.sort()
+	_zoom_levels.clear()
+	for z in raw:
+		var clamped_z := maxf(z, 0.05)
+		if _zoom_levels.is_empty() or not is_equal_approx(_zoom_levels[-1], clamped_z):
+			_zoom_levels.append(clamped_z)
+
+	var target_default := maxf(default_zoom, 0.05)
+	_zoom_index = 0
+	for i in range(_zoom_levels.size()):
+		if is_equal_approx(_zoom_levels[i], target_default):
+			_zoom_index = i
+			break
+
+	_apply_zoom()
+
+
+func step_zoom(delta_steps: int) -> void:
+	if _zoom_levels.is_empty():
+		return
+	_zoom_index = clampi(_zoom_index + delta_steps, 0, _zoom_levels.size() - 1)
+	_apply_zoom()
+
+
+func _apply_zoom() -> void:
+	if _cam == null or _zoom_levels.is_empty():
+		return
+	var z := _zoom_levels[_zoom_index]
+	_cam.zoom = Vector2(z, z)
 
 
 # --------------------------------------------------

@@ -1,10 +1,9 @@
 [gd_scene format=3 uid="uid://c2om2006gcaqy"]
 
 [ext_resource type="Script" uid="uid://b32yrmsdwhm6h" path="res://scenes/ships/player_ship.gd" id="1_56ra1"]
-[ext_resource type="Script" uid="uid://c64r60ae5cknl" path="res://scenes/ships/pixel_camera_2d.gd" id="2_vmtu6"]
 [ext_resource type="Script" uid="uid://btqjl24qs6std" path="res://scenes/ships/tether_collector.gd" id="3_fslwh"]
-[ext_resource type="Texture2D" uid="uid://wr7n60qonwnk" path="res://assets/viper_32x32_strafe_sheet_288x32.png" id="4_vmtu6"]
-[ext_resource type="Texture2D" uid="uid://d0bp7n78jmscr" path="res://assets/viper_32x32_strafe_normal_288x32.png" id="5_r3tre"]
+[ext_resource type="Texture2D" uid="uid://d2nmmhrfqsxav" path="res://assets/interceptor_64x64_strafe_sheet_576x64.png" id="4_vmtu6"]
+[ext_resource type="Texture2D" uid="uid://d3csd0bhnwf6r" path="res://assets/interceptor_64x64_strafe_normal_576x64.png" id="5_r3tre"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_fpfgm"]
 radius = 25.0
@@ -12,27 +11,26 @@ radius = 25.0
 [sub_resource type="CanvasTexture" id="CanvasTexture_fpfgm"]
 diffuse_texture = ExtResource("4_vmtu6")
 normal_texture = ExtResource("5_r3tre")
-texture_filter = 1
-texture_repeat = 1
+texture_filter = 3
 
 [node name="PlayerShip" type="CharacterBody2D" unique_id=57422181]
 texture_filter = 1
+texture_repeat = 1
 script = ExtResource("1_56ra1")
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=2061708423]
-position = Vector2(3, -4)
 shape = SubResource("CircleShape2D_fpfgm")
 
 [node name="Camera2D" type="Camera2D" parent="." unique_id=416073162]
-zoom = Vector2(0.5, 0.5)
-script = ExtResource("2_vmtu6")
+position_smoothing_enabled = true
+position_smoothing_speed = 1.0
+rotation_smoothing_enabled = true
+rotation_smoothing_speed = 1.0
 
 [node name="TetherCollector" type="Node2D" parent="." unique_id=172858816]
 script = ExtResource("3_fslwh")
 
 [node name="Sprite2D" type="Sprite2D" parent="." unique_id=1559649905]
-texture_filter = 1
-scale = Vector2(2, 2)
 texture = SubResource("CanvasTexture_fpfgm")
 hframes = 9
 frame = 4
