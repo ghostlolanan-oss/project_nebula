@@ -22,8 +22,11 @@ Inventory="*uid://b5qhsx7wrn0fj"
 
 [display]
 
-window/stretch/mode="canvas_items"
+window/size/viewport_width=1440
+window/size/viewport_height=720
+window/stretch/mode="viewport"
 window/stretch/aspect="expand"
+window/stretch/scale_mode="integer"
 
 [input]
 
@@ -91,9 +94,12 @@ zoom_out={
 
 3d/physics_engine="Jolt Physics"
 2d/default_gravity_vector=Vector2(0, 0)
+common/physics_interpolation=true
 
 [rendering]
 
 rendering_device/driver.windows="d3d12"
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+2d/snap/snap_2d_vertices_to_pixel=true
+2d/sdf/oversize=0

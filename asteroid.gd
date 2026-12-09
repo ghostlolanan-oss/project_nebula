@@ -67,12 +67,18 @@ func _ready() -> void:
 	polygon.scale = Vector2.ONE
 
 	collision_layer = 2
-	collision_mask = 0
+	collision_mask = 2 # Change to (1 | 2) if your player ship is on Layer 1 and should also collide
 	gravity_scale = 0.0
 	lock_rotation = false
 	can_sleep = false
 	angular_damp_mode = RigidBody2D.DAMP_MODE_REPLACE
 	angular_damp = 0.0
+
+	if physics_material_override == null:
+		var pmat := PhysicsMaterial.new()
+		pmat.bounce = 0.35
+		pmat.friction = 0.25
+		physics_material_override = pmat
 
 	polygon.antialiased = false
 	polygon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -80,7 +86,6 @@ func _ready() -> void:
 
 	_setup_unique_material()
 	generate_asteroid()
-
 
 func _setup_unique_material() -> void:
 	var src_mat := polygon.material as ShaderMaterial
@@ -256,6 +261,7 @@ func _generate_fresh_chunk_cluster(rng: RandomNumberGenerator) -> void:
 	# 4. Enforce single connected body + merge any sliver/tiny chunks (< min_chunk_pixels)
 	_keep_largest_pixel_island()
 	_cleanup_thin_and_tiny_chunks()
+	_smooth_and_validate_chunk_seams()
 
 	# 5. Build persistent chunk metadata (soft 3D facet normal + subtle albedo bias)
 	_chunks.clear()
@@ -397,6 +403,198 @@ func _cleanup_thin_and_tiny_chunks() -> void:
 		if not merged_any:
 			break
 
+# Smooths jagged Voronoi seam kinks and eliminates any stray disconnected sub-pockets per chunk ID
+func _smooth_and_validate_chunk_seams() -> void:
+	var total := _tex_size * _tex_size
+	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+
+	# 1. Majority-vote smoothing pass on internal seams (curves straight Voronoi edges without altering outer silhouette)
+	var smoothed := _chunk_grid.duplicate()
+	for y in range(1, _tex_size - 1):
+		var r := y * _tex_size
+		for x in range(1, _tex_size - 1):
+			var idx := r + x
+			var cid: int = _chunk_grid[idx]
+			if cid < 0:
+				continue
+
+			var votes: Dictionary = {}
+			var touching_other := false
+			for dy in range(-1, 2):
+				var nr := (y + dy) * _tex_size
+				for dx in range(-1, 2):
+					var nb: int = _chunk_grid[nr + x + dx]
+					if nb >= 0:
+						votes[nb] = int(votes.get(nb, 0)) + 1
+						if nb != cid:
+							touching_other = true
+
+			if not touching_other:
+				continue
+
+			var best_cid: int = cid
+			var best_cnt: int = int(votes.get(cid, 0))
+			for k_var in votes.keys():
+				var k_cid: int = k_var
+				var cnt: int = votes[k_cid]
+				if cnt > best_cnt + 1: # Require clear majority so thin borders don't oscillate
+					best_cnt = cnt
+					best_cid = k_cid
+			smoothed[idx] = best_cid
+	_chunk_grid = smoothed
+
+	# 2. Per-chunk connectivity check: if Perlin curving pinched off a stray pocket of a chunk, merge it into its neighbor
+	var active_ids := _get_unique_chunk_ids()
+	for target_cid in active_ids:
+		var visited := PackedByteArray()
+		visited.resize(total)
+		var components: Array[Array] = []
+
+		for idx in range(total):
+			if _chunk_grid[idx] != target_cid or visited[idx] == 1:
+				continue
+			var comp: Array[int] = []
+			var q: Array[int] = [idx]
+			visited[idx] = 1
+			var head := 0
+			while head < q.size():
+				var cur: int = q[head]
+				head += 1
+				comp.append(cur)
+				var cx: int = cur % _tex_size
+				var cy: int = cur / _tex_size
+				for d in dirs:
+					var nx: int = cx + d.x
+					var ny: int = cy + d.y
+					if nx >= 0 and nx < _tex_size and ny >= 0 and ny < _tex_size:
+						var nidx: int = ny * _tex_size + nx
+						if _chunk_grid[nidx] == target_cid and visited[nidx] == 0:
+							visited[nidx] = 1
+							q.append(nidx)
+			components.append(comp)
+
+		if components.size() <= 1:
+			continue
+
+		# Keep the largest component for target_cid; reassign every stray pocket to its most common adjacent chunk
+		var keep_i := 0
+		for i in range(1, components.size()):
+			if components[i].size() > components[keep_i].size():
+				keep_i = i
+
+		for i in range(components.size()):
+			if i == keep_i:
+				continue
+			var nb_votes: Dictionary = {}
+			for px_var in components[i]:
+				var px: int = px_var
+				var cx: int = px % _tex_size
+				var cy: int = px / _tex_size
+				for d in dirs:
+					var nx: int = cx + d.x
+					var ny: int = cy + d.y
+					if nx >= 0 and nx < _tex_size and ny >= 0 and ny < _tex_size:
+						var nb: int = _chunk_grid[ny * _tex_size + nx]
+						if nb >= 0 and nb != target_cid:
+							nb_votes[nb] = int(nb_votes.get(nb, 0)) + 1
+
+			var replacement: int = -1
+			var best_v := -1
+			for nb_var in nb_votes.keys():
+				var nb: int = nb_var
+				var v: int = nb_votes[nb]
+				if v > best_v:
+					best_v = v
+					replacement = nb
+
+			for px_var in components[i]:
+				_chunk_grid[int(px_var)] = replacement
+
+
+# Shaves sharp pointy corners/spurs along freshly broken edges and strips any disconnected stray pixels.
+# Returns the cleaned PackedInt32Array (Packed arrays are passed by value in Godot 4).
+func _round_and_clean_broken_grid(grid: PackedInt32Array, grid_size: int, passes: int = 2) -> PackedInt32Array:
+	var out := grid.duplicate()
+	var total := grid_size * grid_size
+	if out.size() != total:
+		return out
+
+	# 1. Morphological corner chamfering:
+	# - Removes 1-pixel needles/spurs (cardinal neighbors <= 1)
+	# - Rounds sharp 90-deg / acute corners (cardinal == 2 and 8-connected Moore neighbors <= 3)
+	# - Preserves smooth 45-deg curves (Moore >= 4) and flat edges (cardinal >= 3)
+	for _p in range(passes):
+		var to_erode: Array[int] = []
+		for y in range(1, grid_size - 1):
+			var r := y * grid_size
+			for x in range(1, grid_size - 1):
+				var idx := r + x
+				if out[idx] < 0:
+					continue
+
+				var card := 0
+				if out[idx - 1] >= 0: card += 1
+				if out[idx + 1] >= 0: card += 1
+				if out[idx - grid_size] >= 0: card += 1
+				if out[idx + grid_size] >= 0: card += 1
+
+				if card <= 1:
+					to_erode.append(idx)
+					continue
+
+				if card == 2:
+					var moore := card
+					if out[idx - grid_size - 1] >= 0: moore += 1
+					if out[idx - grid_size + 1] >= 0: moore += 1
+					if out[idx + grid_size - 1] >= 0: moore += 1
+					if out[idx + grid_size + 1] >= 0: moore += 1
+					if moore <= 3:
+						to_erode.append(idx)
+
+		if to_erode.is_empty():
+			break
+		for idx in to_erode:
+			out[idx] = -1
+
+	# 2. Keep only the single largest 4-connected solid island (guarantees zero stray floating artifacts)
+	var visited := PackedByteArray()
+	visited.resize(total)
+	var best_island: Array[int] = []
+	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+
+	for idx in range(total):
+		if out[idx] < 0 or visited[idx] == 1:
+			continue
+		var island: Array[int] = []
+		var q: Array[int] = [idx]
+		visited[idx] = 1
+		var head := 0
+		while head < q.size():
+			var cur: int = q[head]
+			head += 1
+			island.append(cur)
+			var cx: int = cur % grid_size
+			var cy: int = cur / grid_size
+			for d in dirs:
+				var nx: int = cx + d.x
+				var ny: int = cy + d.y
+				if nx >= 0 and nx < grid_size and ny >= 0 and ny < grid_size:
+					var nidx: int = ny * grid_size + nx
+					if out[nidx] >= 0 and visited[nidx] == 0:
+						visited[nidx] = 1
+						q.append(nidx)
+		if island.size() > best_island.size():
+			best_island = island
+
+	var keep := PackedByteArray()
+	keep.resize(total)
+	for idx in best_island:
+		keep[idx] = 1
+	for idx in range(total):
+		if keep[idx] == 0:
+			out[idx] = -1
+
+	return out
 
 # ============================================================================
 # 2. WAVE FUNCTION COLLAPSE (WFC) REGIONAL COLLAPSE FOR MULTI-CHUNK PLATES
@@ -662,8 +860,15 @@ func _rebuild_visuals_and_colliders() -> void:
 		Vector2(0.0, tex_h),
 	])
 
+
 	_update_crack_texture()
 	_rebuild_compound_colliders()
+	
+	var solid_px := 0
+	for cid in _chunk_grid:
+		if cid >= 0:
+			solid_px += 1
+	mass = maxf(float(solid_px) * 0.015, 0.8)
 
 
 # Bakes soft-edged polyhedral chunk normals + rounded silhouette dome into TEXTURE
@@ -1179,6 +1384,8 @@ func _check_and_detach_disconnected_regions() -> bool:
 		var cid := _chunk_grid[idx]
 		if cid >= 0 and not keep_set.has(cid):
 			_chunk_grid[idx] = -1
+	# Round sharp fracture corners & prune any stray pixels on the remaining parent body
+	_chunk_grid = _round_and_clean_broken_grid(_chunk_grid, _tex_size, 2)
 
 	for cid_var in _chunks.keys().duplicate():
 		if not keep_set.has(int(cid_var)):
@@ -1252,6 +1459,8 @@ func _detach_chunk_island(chunk_ids: Array) -> void:
 				var dst_x := x - shift_x
 				if dst_x >= 0 and dst_x < new_tex_size:
 					new_grid[dst_r + dst_x] = cid
+	# Round sharp fracture corners & strip any stray artifacts on the detached chunk
+	new_grid = _round_and_clean_broken_grid(new_grid, new_tex_size, 2)
 
 	# Exact origin shift in parent-local space so pixels, craters & dither align 100% on break!
 	var origin_delta_local := Vector2(
@@ -1339,6 +1548,18 @@ func _spawn_detached_region(
 
 	var container := get_parent() if get_parent() != null else get_tree().current_scene
 	container.add_child(piece)
+	
+	# Ignore parent-child overlap for 0.3s while the detached chunk clears the fracture seam
+	add_collision_exception_with(piece)
+	piece.add_collision_exception_with(self)
+	get_tree().create_timer(0.3).timeout.connect(func() -> void:
+		if is_instance_valid(self) and is_instance_valid(piece):
+			remove_collision_exception_with(piece)
+			piece.remove_collision_exception_with(self)
+	)
+
+	piece.global_position = spawn_pos
+	piece.global_rotation = spawn_rot
 	piece.global_position = spawn_pos
 	piece.global_rotation = spawn_rot
 	piece.linear_velocity = linear_velocity

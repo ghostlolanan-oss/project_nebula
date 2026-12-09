@@ -25,7 +25,7 @@ func _ready() -> void:
 
 	# Float freely, slow down after ejection, keep tumbling slowly
 	collision_layer = 4
-	collision_mask = 0
+	collision_mask = 2
 	gravity_scale = 0.0
 	lock_rotation = false
 	can_sleep = false
