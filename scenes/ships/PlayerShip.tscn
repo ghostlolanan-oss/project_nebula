@@ -1,18 +1,19 @@
 [gd_scene format=3 uid="uid://c2om2006gcaqy"]
 
 [ext_resource type="Script" uid="uid://b32yrmsdwhm6h" path="res://scenes/ships/player_ship.gd" id="1_56ra1"]
-[ext_resource type="Texture2D" uid="uid://jcae614o6o27" path="res://ship.png" id="2_fslwh"]
 [ext_resource type="Script" uid="uid://btqjl24qs6std" path="res://scenes/ships/tether_collector.gd" id="3_fslwh"]
+[ext_resource type="Texture2D" uid="uid://b8qodmhichd88" path="res://assets/player_ship_strafe_sheet_1152x128-v2.png" id="3_pcq1r"]
+[ext_resource type="Texture2D" uid="uid://cmq3vvo2snqkp" path="res://assets/player_ship_strafe_normal_1152x128-v2.png" id="4_vmtu6"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_fpfgm"]
 radius = 25.0
 
+[sub_resource type="CanvasTexture" id="CanvasTexture_fpfgm"]
+diffuse_texture = ExtResource("3_pcq1r")
+normal_texture = ExtResource("4_vmtu6")
+
 [node name="PlayerShip" type="CharacterBody2D" unique_id=57422181]
 script = ExtResource("1_56ra1")
-
-[node name="Ship" type="Sprite2D" parent="." unique_id=200739483]
-position = Vector2(3, 21)
-texture = ExtResource("2_fslwh")
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=2061708423]
 position = Vector2(3, -4)
@@ -22,3 +23,8 @@ shape = SubResource("CircleShape2D_fpfgm")
 
 [node name="TetherCollector" type="Node2D" parent="." unique_id=172858816]
 script = ExtResource("3_fslwh")
+
+[node name="Sprite2D" type="Sprite2D" parent="." unique_id=1559649905]
+texture = SubResource("CanvasTexture_fpfgm")
+hframes = 9
+frame = 4

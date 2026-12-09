@@ -402,9 +402,23 @@ func spawn_test_asteroid_field() -> void:
 
 	for i in range(asteroid_count):
 		var asteroid := ASTEROID_SCENE.instantiate() as Asteroid
-
 		if asteroid == null:
 			continue
+
+		# Pick a discrete render tier (256x256, 128x128, or 64x64) with matching health
+		var roll := rng.randf()
+		if roll < 0.35:
+			asteroid.size_tier = Asteroid.SizeTier.LARGE
+			asteroid.health = 96.0
+		elif roll < 0.75:
+			asteroid.size_tier = Asteroid.SizeTier.MEDIUM
+			asteroid.health = 40.0
+		else:
+			asteroid.size_tier = Asteroid.SizeTier.SMALL
+			asteroid.health = 20.0
+
+		# Set seed, tier, and health BEFORE add_child() so _ready() generates with them
+		asteroid.asteroid_seed = rng.randi()
 
 		var angle := rng.randf_range(0.0, TAU)
 		var distance := rng.randf_range(700.0, spawn_radius)
@@ -413,9 +427,7 @@ func spawn_test_asteroid_field() -> void:
 		world_container.add_child(asteroid)
 
 		asteroid.global_position = player_ship.global_position + offset
-		asteroid.asteroid_radius = rng.randf_range(55.0, 120.0)
-		asteroid.health = 30.0
-		asteroid.asteroid_seed = rng.randi()
+		asteroid.update_star_light(Vector2.ZERO) # Replace Vector2.ZERO with your star's global_position if present
 
 		var drift := Vector2.RIGHT.rotated(rng.randf_range(0.0, TAU))
 		asteroid.linear_velocity = drift * rng.randf_range(10.0, 45.0)

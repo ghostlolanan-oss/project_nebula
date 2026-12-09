@@ -1,63 +1,57 @@
 shader_type canvas_item;
 
 // ============================================================================
-// PixelPlanets-Style Procedural Asteroid Shader for Godot 4 Polygon2D (v2)
-// - Pixel-carved chunky silhouette (eliminates straight vector polygon edges)
-// - Rotated + hex-staggered Voronoi craters + zoom-aware dither fade (no grid moire)
-// - Border rules: crater no-spawn margin + radial limb foreshortening warp
-// - Interactive 2D crater lighting under RigidBody2D spin + optional TIME rolling
+// Chunk-Based Soft-Poly Asteroid Shader with UV Specular Cracks & Craters
+// - Soft-edged polyhedral chunk facets baked in TEXTURE (no soccer-ball grid)
+// - Progressive fault-line cracks + perpendicular crack-wall UV normals in crack_map
+// - Specular light reflections along fracture lips + Godot 4 NORMAL_MAP support
+// - Origin-locked craters & 1x1 PixelPlanets dithering (100% consistent after split)
 // ============================================================================
 
-group_uniforms Pixelation_And_Palette;
-// World pixels per art pixel. At 4.0, a radius-90 asteroid is ~45 art pixels wide
-// and a radius-43 split chunk is ~22 art pixels wide with identical texel density.
-uniform float pixel_size : hint_range(1.0, 12.0, 0.5) = 4.0;
+group_uniforms Color_Ramp_And_Dither;
+uniform bool use_color_ramp = false;
 uniform sampler2D color_ramp : source_color, filter_nearest, repeat_disable;
-uniform int color_steps : hint_range(2, 12) = 5;
+uniform int color_steps : hint_range(2, 8) = 3;
 
-group_uniforms Silhouette_And_Borders;
-// How jagged/chunky the pixel-carved outer border is inside the Polygon2D margin
-uniform float edge_roughness : hint_range(0.0, 0.35) = 0.18;
-// Thickness of dark pixel-art rim along the carved silhouette (in normalized edge units)
-uniform float outline_width : hint_range(0.0, 0.12) = 0.045;
-// Max fraction of asteroid radius where new crater centers are allowed to spawn
-uniform float crater_border_limit : hint_range(0.35, 0.85) = 0.66;
-// Foreshortening warp near the rim (squashes craters into perspective ellipses)
-uniform float border_warp_strength : hint_range(0.0, 1.4) = 0.65;
+// Default 3-tone screenshot palette (active when use_color_ramp is OFF)
+uniform vec4 color_shadow : source_color = vec4(0.208, 0.133, 0.149, 1.0);    // #352226
+uniform vec4 color_mid : source_color = vec4(0.498, 0.220, 0.196, 1.0);       // #7F3832
+uniform vec4 color_highlight : source_color = vec4(0.871, 0.631, 0.400, 1.0); // #DEA166
 
-group_uniforms Surface_And_Craters;
-uniform float noise_scale : hint_range(0.005, 0.12) = 0.022;
-uniform int fbm_octaves : hint_range(2, 6) = 4;
-uniform float domain_warp : hint_range(0.0, 0.8) = 0.25;
-uniform float crater_depth : hint_range(0.0, 2.0) = 0.95;
-uniform float rim_height : hint_range(0.0, 1.0) = 0.42;
-uniform float micro_crater_mix : hint_range(0.0, 0.6) = 0.22;
+uniform float shadow_border : hint_range(0.05, 0.55) = 0.27;
+uniform float highlight_border : hint_range(0.45, 0.98) = 0.79;
+uniform float dither_band_width : hint_range(0.0, 0.45) = 0.22;
 
-group_uniforms Lighting_And_Animation;
-uniform float bump_strength : hint_range(0.5, 14.0) = 6.2;
-uniform float dome_curvature : hint_range(0.0, 1.5) = 0.60;
+group_uniforms Soft_Poly_And_UV_Craters;
+uniform float facet_normal_strength : hint_range(0.3, 2.0) = 1.15;
+uniform float hill_scale : hint_range(0.008, 0.05) = 0.020;
+uniform float hill_bump : hint_range(0.0, 2.0) = 0.55;
+uniform float crater_chance : hint_range(0.0, 1.0) = 0.46;
+uniform float crater_cell_size : hint_range(24.0, 96.0) = 52.0;
+uniform float crater_depth : hint_range(0.0, 2.5) = 1.35;
+uniform float crater_rim_strength : hint_range(0.0, 1.2) = 0.45;
+uniform float crater_cavity_ao : hint_range(0.0, 0.6) = 0.26;
 uniform float light_elevation : hint_range(0.15, 1.5) = 0.55;
-uniform float dither_strength : hint_range(0.0, 0.35) = 0.12;
-uniform float light_border_1 : hint_range(0.05, 0.65) = 0.26;
-uniform float light_border_2 : hint_range(0.35, 0.95) = 0.72;
-uniform float edge_darkening : hint_range(0.0, 0.85) = 0.30;
-uniform float specular_boost : hint_range(0.0, 0.6) = 0.0;
-// Optional PixelPlanets-style 3D surface rolling (0.0 = locked to spinning RigidBody2D)
-uniform float time_speed : hint_range(-1.5, 1.5) = 0.0;
 
-// ============================================================================
-// Per-Instance Uniforms (6 of 16 max; randomized per asteroid in asteroid.gd)
-// ============================================================================
-instance uniform float seed = 1.0;
-instance uniform float asteroid_radius = 90.0;
-instance uniform float crater_density : hint_range(0.0, 1.0) = 0.46;
-instance uniform float crater_scale : hint_range(0.006, 0.06) = 0.017;
-instance uniform float roughness : hint_range(0.25, 0.85) = 0.54;
-instance uniform float light_angle = -0.785398;
+group_uniforms Progressive_Specular_Cracks;
+uniform bool has_crack_map = false;
+uniform sampler2D crack_map : filter_nearest, repeat_disable;
+uniform vec4 crack_trough_color : source_color = vec4(0.09, 0.05, 0.07, 1.0);
+uniform vec4 crack_specular_color : source_color = vec4(1.0, 0.89, 0.72, 1.0);
+// How strongly crack wall UVs tilt the surface normal to catch light
+uniform float crack_bevel_strength : hint_range(0.2, 3.0) = 1.65;
+// Specular gleam intensity & tightness on sunlit fractured rock lips
+uniform float crack_specular_strength : hint_range(0.0, 2.0) = 0.95;
+uniform float crack_shininess : hint_range(4.0, 48.0) = 16.0;
 
-varying vec2 v_local_pos;
+// Driven per-asteroid on its duplicated ShaderMaterial by asteroid.gd
+uniform float seed = 1.0;
+uniform float render_half_size = 128.0;
+uniform float art_pixel_world = 4.0;
+uniform vec2 pattern_origin_offset = vec2(0.0, 0.0);
+uniform float light_angle = -0.785398;
+
 varying vec2 v_light_dir_local;
-varying vec2 v_edge_uv;
 varying vec4 v_modulate;
 
 mat2 rot2d(float a) {
@@ -81,250 +75,179 @@ vec2 hash22(vec2 p, float s) {
 float value_noise(vec2 p, float s) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
-
 	float a = hash12(i, s);
 	float b = hash12(i + vec2(1.0, 0.0), s);
 	float c = hash12(i + vec2(0.0, 1.0), s);
 	float d = hash12(i + vec2(1.0, 1.0), s);
-
-	vec2 cubic = f * f * (3.0 - 2.0 * f);
-	return mix(a, b, cubic.x)
-		+ (c - a) * cubic.y * (1.0 - cubic.x)
-		+ (d - b) * cubic.x * cubic.y;
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(a, b, u.x) + (c - a) * u.y * (1.0 - u.x) + (d - b) * u.x * u.y;
 }
 
-float rock_fbm(vec2 p, float s, float rgh, int oct) {
-	float total = 0.0;
-	float amp = 0.5;
-	float norm = 0.0;
-	// Pre-rotate octave 0 so lattice never aligns with screen X/Y axes
-	vec2 q = rot2d(0.645 + s * 0.37) * p;
-
-	for (int i = 0; i < 6; i++) {
-		if (i >= oct) {
-			break;
-		}
-		total += value_noise(q, s + float(i) * 3.17) * amp;
-		norm += amp;
-		q = mat2(vec2(1.6, 1.2), vec2(-1.2, 1.6)) * q;
-		amp *= rgh;
-	}
-	return total / max(norm, 0.0001);
+float rock_hills(vec2 p, float s) {
+	vec2 q = rot2d(0.73 + s * 0.41) * p;
+	float n1 = value_noise(q, s + 2.1);
+	float n2 = value_noise(rot2d(1.1) * (q * 1.95), s + 7.3);
+	return n1 * 0.68 + n2 * 0.32;
 }
 
-// ----------------------------------------------------------------------------
-// Hex-Staggered, Seed-Rotated Voronoi Craters (Parabolic Bowl + Raised Rim)
-// Eliminates horizontal/vertical crater rows and blocks spawns near borders.
-// ----------------------------------------------------------------------------
-vec2 crater_layer(vec2 p, float s, float c_dens, float r_h, float max_cell_r_sq, bool clip_border) {
-	float base_row = floor(p.y);
-	float best_height = 0.0;
-	float best_cavity = 0.0;
+vec3 eval_craters_uv(vec2 pat_pos, float s, float edge_height) {
+	float c_size = max(crater_cell_size, 18.0);
+	mat2 c_rot = rot2d(s * 1.83 + 0.55);
+	mat2 c_rot_inv = rot2d(-(s * 1.83 + 0.55));
 
-	for (int gy = -1; gy <= 1; gy++) {
-		float row = base_row + float(gy);
-		// Alternating 0.5-cell brick stagger breaks up orthogonal grid alignment
-		float row_offset = fract(row * 0.5);
-		float base_col = floor(p.x - row_offset);
+	vec2 p = c_rot * (pat_pos / c_size);
+	vec2 n = floor(p);
 
-		for (int gx = -1; gx <= 1; gx++) {
-			float col = base_col + float(gx);
-			vec2 cell_id = vec2(col, row);
+	vec2 best_n = vec2(0.0);
+	float best_ao = 0.0;
+	float best_u = 99.0;
 
-			float spawn = hash12(cell_id + vec2(17.3, 9.1), s);
-			if (spawn > c_dens) {
+	for (int j = -1; j <= 1; j++) {
+		for (int i = -1; i <= 1; i++) {
+			vec2 cell_id = n + vec2(float(i), float(j));
+			if (hash12(cell_id + vec2(17.3, 41.9), s + 31.0) > crater_chance) {
 				continue;
 			}
 
-			vec2 pt = 0.20 + 0.60 * hash22(cell_id, s);
-			vec2 center_p = vec2(col + row_offset, row) + pt;
+			vec2 pt = 0.22 + 0.56 * hash22(cell_id, s + 31.0);
+			vec2 center_local = c_rot_inv * ((cell_id + pt) * c_size);
+			float r_world = mix(0.24, 0.40, hash12(cell_id + vec2(63.1, 13.7), s + 31.0)) * c_size;
 
-			// Border rule: skip craters whose center falls too close to the asteroid rim
-			if (clip_border && dot(center_p, center_p) > max_cell_r_sq) {
-				continue;
-			}
+			float ell = mix(0.82, 1.0, hash12(cell_id + vec2(9.2, 55.4), s + 31.0));
+			vec2 rel = c_rot * (pat_pos - center_local);
+			vec2 crater_uv = vec2(rel.x, rel.y / ell) / max(r_world, 1.0);
+			float u = length(crater_uv);
 
-			float r_c = mix(0.22, 0.40, hash12(cell_id + vec2(41.7, 23.9), s));
-			float dist = length(center_p - p);
-			float u = dist / r_c;
+			if (u < 1.28 && u < best_u) {
+				best_u = u;
+				vec2 uv_dir_rot = (u > 0.0001) ? (crater_uv / u) : vec2(0.0);
+				vec2 uv_dir = c_rot_inv * uv_dir_rot;
 
-			if (u < 1.65) {
-				float bowl = (u < 1.0) ? -(1.0 - u * u) : 0.0;
-				float rim_dist = (u - 1.0) / 0.22;
-				float rim = r_h * exp(-(rim_dist * rim_dist)) * smoothstep(0.35, 0.80, u);
-				float h = bowl + rim;
-
-				if (h < best_height) {
-					best_height = h;
-				} else if (h > 0.0 && best_height >= -0.05) {
-					best_height = max(best_height, h);
+				if (u < 1.0) {
+					float slope = smoothstep(0.12, 0.90, u) * crater_depth;
+					best_n = -uv_dir * slope;
+					best_ao = (1.0 - u * u) * crater_cavity_ao;
+				} else {
+					float rt = (u - 1.0) / 0.28;
+					float rim_slope = sin(rt * 3.14159) * (1.0 - rt) * crater_rim_strength;
+					best_n = uv_dir * rim_slope;
+					best_ao = 0.0;
 				}
-				best_cavity = max(best_cavity, clamp(-bowl, 0.0, 1.0));
 			}
 		}
 	}
-	return vec2(best_height, best_cavity);
+
+	float mask = smoothstep(0.16, 0.48, edge_height);
+	return vec3(best_n * mask, best_ao * mask);
 }
 
-// ----------------------------------------------------------------------------
-// Composite Heightfield Evaluator (FBM Rock + Border-Warped Voronoi Craters)
-// Returns vec3(total_height, base_rock_albedo, crater_cavity_ao)
-// ----------------------------------------------------------------------------
-vec3 evaluate_surface(
-	vec2 q_pos,
-	float q_edge_t,
-	float edge_cutoff,
-	float s,
-	float c_dens,
-	float c_scale,
-	float rgh,
-	float a_rad,
-	float roll_x
-) {
-	// Radial foreshortening warp near borders: stretches lookup radially so
-	// craters compress into perspective ellipses hugging the asteroid curve.
-	float r_norm = clamp(q_edge_t / max(edge_cutoff, 0.1), 0.0, 1.0);
-	float warp_factor = 1.0 + (r_norm * r_norm) * border_warp_strength;
-	vec2 dome_pos = q_pos * warp_factor + vec2(roll_x, 0.0);
-
-	vec2 n_pos = dome_pos * noise_scale;
-	vec2 warp = vec2(
-		value_noise(n_pos * 1.35 + vec2(5.2, 1.3), s + 11.0),
-		value_noise(n_pos * 1.35 + vec2(9.7, 4.1), s + 19.0)
-	) - 0.5;
-
-	float crags = rock_fbm(n_pos + warp * domain_warp, s, rgh, fbm_octaves);
-
-	// Rotate crater lattice per seed so craters never align to X/Y axes
-	mat2 c_rot_macro = rot2d(s * 1.61803 + 0.42);
-	mat2 c_rot_micro = rot2d(s * 2.71828 + 1.15);
-
-	// Convert border limit radius into stretched crater-cell units
-	bool clip_border = abs(time_speed) < 0.001;
-	float max_r_warped = a_rad * crater_border_limit * (1.0 + crater_border_limit * crater_border_limit * border_warp_strength);
-	float max_cell_macro_sq = pow(max_r_warped * c_scale, 2.0);
-	float max_cell_micro_sq = pow(max_r_warped * (c_scale * 2.05), 2.0);
-
-	vec2 p_macro = c_rot_macro * (dome_pos * c_scale) + warp * 0.10;
-	vec2 c_macro = crater_layer(p_macro, s + 31.0, c_dens, rim_height, max_cell_macro_sq, clip_border);
-
-	vec2 c_micro = vec2(0.0);
-	if (micro_crater_mix > 0.01) {
-		vec2 p_micro = c_rot_micro * (dome_pos * (c_scale * 2.05));
-		c_micro = crater_layer(p_micro, s + 73.0, c_dens * 0.55, rim_height * 0.55, max_cell_micro_sq, clip_border);
+vec3 sample_fallback_palette(float t) {
+	if (t < 0.34) {
+		return color_shadow.rgb;
+	} else if (t < 0.67) {
+		return color_mid.rgb;
 	}
-
-	// Smoothly taper crater relief before the jagged carved border so no rim clips
-	float border_fade = 1.0 - smoothstep(crater_border_limit * 0.92, edge_cutoff - 0.05, q_edge_t);
-	float craters = (c_macro.x + c_micro.x * micro_crater_mix) * border_fade;
-	float cavity_ao = clamp((c_macro.y + c_micro.y * micro_crater_mix) * border_fade, 0.0, 1.0);
-
-	float height = crags * 0.75 + craters * crater_depth;
-	return vec3(height, crags, cavity_ao);
-}
-
-// ----------------------------------------------------------------------------
-// Snap Polygon2D's continuous radial UV.x onto the quantized art-pixel center
-// ----------------------------------------------------------------------------
-float quantize_edge_t(vec2 q_pos, vec2 local_pos, float edge_t) {
-	vec2 dx_p = dFdx(local_pos);
-	vec2 dy_p = dFdy(local_pos);
-	float det = dx_p.x * dy_p.y - dx_p.y * dy_p.x;
-	if (abs(det) < 1e-6) {
-		return edge_t;
-	}
-	vec2 dp = q_pos - local_pos;
-	vec2 ds = vec2(
-		(dy_p.y * dp.x - dy_p.x * dp.y) / det,
-		(-dx_p.y * dp.x + dx_p.x * dp.y) / det
-	);
-	float q_t = edge_t + dFdx(edge_t) * ds.x + dFdy(edge_t) * ds.y;
-	return clamp(q_t, max(edge_t - 0.12, 0.0), edge_t + 0.12);
-}
-
-float bayer_2x2(vec2 cell) {
-	vec2 c = mod(floor(cell), 2.0);
-	return (c.x * 2.0 + c.y * 3.0 - 4.0 * c.x * c.y) * 0.25;
+	return color_highlight.rgb;
 }
 
 void vertex() {
-	v_local_pos = VERTEX;
-	v_edge_uv = UV;
 	v_modulate = COLOR;
 
-	// Project world-space star direction into unscaled local polygon space
-	// so crater lighting stays anchored to the star as the asteroid spins.
-	vec2 l_world = vec2(cos(light_angle), sin(light_angle));
 	vec2 axis_x = normalize(MODEL_MATRIX[0].xy);
 	vec2 axis_y = normalize(MODEL_MATRIX[1].xy);
+
+	vec2 l_world = vec2(cos(light_angle), sin(light_angle));
 	v_light_dir_local = normalize(vec2(dot(l_world, axis_x), dot(l_world, axis_y)));
 }
 
 void fragment() {
-	// 1. Uniform Local-Space Pixelation
-	float texel = max(pixel_size, 0.5);
-	vec2 q_cell = floor(v_local_pos / texel);
-	vec2 q_pos = (q_cell + 0.5) * texel;
+	// 1. Snap strictly to baked art-pixel centers
+	vec2 tex_res = vec2(textureSize(TEXTURE, 0));
+	vec2 q_cell = floor(UV * tex_res);
+	vec2 q_uv = (q_cell + 0.5) / tex_res;
 
-	// 2. Exact Quantized Border Distance (0.0 at center -> 1.0 at Polygon2D border)
-	// Falls back to radial distance if previewed in editor before _ready() runs.
-	float q_edge_t = (v_edge_uv.y > 0.5)
-		? quantize_edge_t(q_pos, v_local_pos, v_edge_uv.x)
-		: (length(q_pos) / max(asteroid_radius, 1.0));
-
-	// 3. Pixel-Carved Organic Chunk Silhouette (eliminates sharp straight polygon edges)
-	float edge_noise = rock_fbm(q_pos * (noise_scale * 1.15), seed + 5.7, 0.55, 3);
-	float edge_cutoff = clamp(0.87 + (edge_noise - 0.5) * edge_roughness, 0.68, 0.96);
-	if (q_edge_t > edge_cutoff) {
+	vec4 shape_data = texture(TEXTURE, q_uv);
+	if (shape_data.a < 0.5) {
 		discard;
 	}
 
-	// 4. Centered Finite-Difference Heightfield Sampling (axis-unbiased normals)
-	float roll_x = TIME * time_speed * 20.0;
-	vec3 surf_c = evaluate_surface(q_pos, q_edge_t, edge_cutoff, seed, crater_density, crater_scale, roughness, asteroid_radius, roll_x);
-	float h_px = evaluate_surface(q_pos + vec2(texel, 0.0), q_edge_t, edge_cutoff, seed, crater_density, crater_scale, roughness, asteroid_radius, roll_x).x;
-	float h_nx = evaluate_surface(q_pos - vec2(texel, 0.0), q_edge_t, edge_cutoff, seed, crater_density, crater_scale, roughness, asteroid_radius, roll_x).x;
-	float h_py = evaluate_surface(q_pos + vec2(0.0, texel), q_edge_t, edge_cutoff, seed, crater_density, crater_scale, roughness, asteroid_radius, roll_x).x;
-	float h_ny = evaluate_surface(q_pos - vec2(0.0, texel), q_edge_t, edge_cutoff, seed, crater_density, crater_scale, roughness, asteroid_radius, roll_x).x;
-	vec2 grad = vec2(h_px - h_nx, h_py - h_ny) * 0.5 * bump_strength;
+	float texel_world = max(art_pixel_world, 1.0);
+	// Offset into original parent coordinate frame so craters, hills & dither never jump after breaking!
+	vec2 q_pos = (q_uv - 0.5) * (render_half_size * 2.0);
+	vec2 pat_pos = q_pos + pattern_origin_offset;
+	vec2 dither_cell = floor(pat_pos / texel_world);
 
-	// 5. 2.5D Dome Curvature + Interactive Directional Starlight
-	float r_norm = clamp(q_edge_t / max(edge_cutoff, 0.1), 0.0, 1.0);
-	vec2 radial_dir = (length(q_pos) > 0.001) ? normalize(q_pos) : vec2(0.0);
-	vec2 dome_xy = radial_dir * (r_norm * dome_curvature);
-	vec3 normal = normalize(vec3(-grad.x + dome_xy.x, -grad.y + dome_xy.y, 1.0));
+	// 2. Soft Polyhedral Chunk Normal + Broad Rolling Hills + UV Craters
+	vec2 poly_n = (shape_data.rg * 2.0 - 1.0) * facet_normal_strength;
+	float edge_height = shape_data.b;
 
-	vec3 light_dir = normalize(vec3(v_light_dir_local, light_elevation));
-	float ndotl = clamp(dot(normal, light_dir), 0.0, 1.0);
+	float h_c = rock_hills(pat_pos * hill_scale, seed);
+	float h_x = rock_hills((pat_pos + vec2(texel_world, 0.0)) * hill_scale, seed);
+	float h_y = rock_hills((pat_pos + vec2(0.0, texel_world)) * hill_scale, seed);
+	vec2 hill_n = -vec2(h_x - h_c, h_y - h_c) * (hill_bump * 10.0);
 
-	vec3 half_vec = normalize(light_dir + vec3(0.0, 0.0, 1.0));
-	float spec = pow(clamp(dot(normal, half_vec), 0.0, 1.0), 12.0) * specular_boost;
+	vec3 crater = eval_craters_uv(pat_pos, seed, edge_height);
 
-	// 6. Shading Composition + Crater Cavity AO + Pixel-Art Rim Outline
-	float raw_shade = ndotl * 0.80 + surf_c.y * 0.20 + spec;
-	raw_shade -= surf_c.z * 0.22 * crater_depth;
-	raw_shade -= smoothstep(0.55, 1.0, r_norm) * edge_darkening;
+	// 3. Sample Progressive Crack Map (depth, crack-wall UV normal, per-chunk albedo bias)
+	float crack_val = 0.0;
+	vec2 crack_wall_n = vec2(0.0);
+	float chunk_albedo_bias = 0.0;
 
-	// Crisp 1-texel dark pixel outline along the carved border (slightly lit on star side)
-	if (q_edge_t > edge_cutoff - outline_width) {
-		float rim_lit = clamp(dot(radial_dir, v_light_dir_local) * 0.5 + 0.5, 0.0, 1.0);
-		raw_shade *= mix(0.35, 0.72, rim_lit);
+	if (has_crack_map) {
+		vec4 cdata = texture(crack_map, q_uv);
+		crack_val = cdata.r;
+		crack_wall_n = cdata.gb * 2.0 - 1.0;
+		chunk_albedo_bias = cdata.a - 0.5;
 	}
 
-	float contrast_shade = smoothstep(light_border_1 * 0.5, light_border_2 + 0.20, raw_shade);
-	contrast_shade = clamp(mix(raw_shade, contrast_shade, 0.60), 0.0, 1.0);
+	// Tilt surface normal sharply along cracked walls so fractured lips reflect starlight & Light2D
+	float wall_mask = smoothstep(0.10, 0.50, crack_val) * (1.0 - smoothstep(0.68, 0.88, crack_val));
+	vec3 normal = normalize(vec3(
+		poly_n.x + hill_n.x + crater.x + crack_wall_n.x * crack_bevel_strength * smoothstep(0.08, 0.45, crack_val),
+		poly_n.y + hill_n.y + crater.y + crack_wall_n.y * crack_bevel_strength * smoothstep(0.08, 0.45, crack_val),
+		1.0
+	));
 
-	// 7. Zoom-Aware Ordered Dithering (fades out when zoomed far away to prevent moire)
-	float world_per_screen = max(length(fwidth(v_local_pos)) * 0.7071, 0.0001);
-	float screen_px_per_texel = texel / world_per_screen;
-	float zoom_dither_fade = smoothstep(1.15, 2.5, screen_px_per_texel);
+	// Output full 3D normal (facets + craters + crack lips) for Godot PointLight2D / DirectionalLight2D
+	NORMAL_MAP = vec3(normal.x, -normal.y, max(normal.z, 0.15)) * 0.5 + 0.5;
 
-	float dither_offset = (bayer_2x2(q_cell) - 0.375) * dither_strength * zoom_dither_fade;
-	float dithered = clamp(contrast_shade + dither_offset, 0.0, 1.0);
+	// 4. Directional UV Starlight + Specular Reflection on Cracked Rock Walls
+	vec3 light_dir = normalize(vec3(v_light_dir_local, light_elevation));
+	float ndotl = clamp((dot(normal, light_dir) + 0.14) / 1.14, 0.0, 1.0);
 
-	float step_idx = min(floor(dithered * float(color_steps)), float(color_steps - 1));
-	float ramp_u = (step_idx + 0.5) / float(color_steps);
-	vec4 ramp_color = texture(color_ramp, vec2(ramp_u, 0.5));
+	vec3 half_vec = normalize(light_dir + vec3(0.0, 0.0, 1.0));
+	float crack_spec = pow(max(dot(normal, half_vec), 0.0), crack_shininess) * crack_specular_strength * wall_mask;
 
-	COLOR = vec4(ramp_color.rgb * v_modulate.rgb, ramp_color.a * v_modulate.a);
+	float shade = ndotl + (h_c - 0.5) * 0.14 + chunk_albedo_bias - crater.z + crack_spec * 0.45;
+	shade = clamp((shade - shadow_border) / max(highlight_border - shadow_border, 0.05), 0.0, 0.9999);
+
+	// 5. Localized PixelPlanets 1x1 Checkerboard Dithering across Color Ramp Bands
+	int steps = use_color_ramp ? color_steps : 3;
+	float bands = float(steps - 1);
+	float scaled = shade * bands;
+	float base_idx = floor(scaled);
+	float frac = fract(scaled);
+
+	float checker = mod(dither_cell.x + dither_cell.y, 2.0);
+	float half_d = dither_band_width * 0.5;
+
+	float final_idx = base_idx;
+	if (frac > 0.5 + half_d) {
+		final_idx = base_idx + 1.0;
+	} else if (frac > 0.5 - half_d) {
+		final_idx = base_idx + checker;
+	}
+	final_idx = clamp(final_idx, 0.0, bands);
+
+	float ramp_u = (final_idx + 0.5) / float(steps);
+	vec3 base_rgb = use_color_ramp
+		? texture(color_ramp, vec2(ramp_u, 0.5)).rgb
+		: sample_fallback_palette(ramp_u);
+
+	// 6. Composite Deep Fracture Trough + Specular Glint on Sunlit Crack Lips
+	float trough_mask = step(0.68, crack_val);
+	vec3 final_rgb = mix(base_rgb, crack_trough_color.rgb, trough_mask);
+	final_rgb = mix(final_rgb, crack_specular_color.rgb, clamp(crack_spec * 0.65, 0.0, 0.85) * (1.0 - trough_mask));
+
+	COLOR = vec4(final_rgb * v_modulate.rgb, v_modulate.a);
 }
