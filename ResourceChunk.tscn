@@ -1,10 +1,14 @@
-[gd_scene format=3 uid="uid://yeolf2hgegso"]
+[gd_scene format=3 uid="uid://dhck0xduma12u"]
 
-[ext_resource type="Script" uid="uid://dwk6g5yehvp3h" path="res://resource_chunk.gd" id="1_21p1w"]
+[ext_resource type="Script" uid="uid://cmdct08bu0uds" path="res://resource_chunk.gd" id="1_21p1w"]
 
-[node name="ResourceChunk" type="RigidBody2D" unique_id=436039388]
+[sub_resource type="CircleShape2D" id="CircleShape2D_fpfgm"]
+radius = 13.0
+
+[node name="ResourceChunk" type="RigidBody2D" unique_id=2136664984]
 script = ExtResource("1_21p1w")
 
-[node name="Polygon2D" type="Polygon2D" parent="." unique_id=1625733130]
+[node name="Polygon2D" type="Polygon2D" parent="." unique_id=26207707]
 
-[node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1323238596]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1320310628]
+shape = SubResource("CircleShape2D_fpfgm")

@@ -1,11 +1,7 @@
 shader_type canvas_item;
 
 // ============================================================================
-// Chunk-Based Soft-Poly Asteroid Shader with UV Specular Cracks & Craters
-// - Soft-edged polyhedral chunk facets baked in TEXTURE (no soccer-ball grid)
-// - Progressive fault-line cracks + perpendicular crack-wall UV normals in crack_map
-// - Specular light reflections along fracture lips + Godot 4 NORMAL_MAP support
-// - Origin-locked craters & 1x1 PixelPlanets dithering (100% consistent after split)
+// Chunk-Based Soft-Poly Asteroid Shader with UV Cracks, Craters, Debris & Smoke
 // ============================================================================
 
 group_uniforms Color_Ramp_And_Dither;
@@ -38,11 +34,33 @@ uniform bool has_crack_map = false;
 uniform sampler2D crack_map : filter_nearest, repeat_disable;
 uniform vec4 crack_trough_color : source_color = vec4(0.09, 0.05, 0.07, 1.0);
 uniform vec4 crack_specular_color : source_color = vec4(1.0, 0.89, 0.72, 1.0);
-// How strongly crack wall UVs tilt the surface normal to catch light
 uniform float crack_bevel_strength : hint_range(0.2, 3.0) = 1.65;
-// Specular gleam intensity & tightness on sunlit fractured rock lips
 uniform float crack_specular_strength : hint_range(0.0, 2.0) = 0.95;
 uniform float crack_shininess : hint_range(4.0, 48.0) = 16.0;
+
+group_uniforms Break_Debris_Particles;
+uniform int debris_count : hint_range(0, 40) = 18;
+uniform vec4 debris_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
+// Fraction of debris rendered IN FRONT of asteroids (0.55 = 55% over, 45% behind)
+uniform float debris_over_ratio : hint_range(0.0, 1.0) = 0.55;
+uniform float debris_speed_min : hint_range(5.0, 250.0) = 32.0;
+uniform float debris_speed_max : hint_range(10.0, 350.0) = 105.0;
+uniform float debris_lifetime : hint_range(0.15, 3.0) = 0.85;
+uniform float debris_drag : hint_range(0.0, 6.0) = 1.8;
+uniform int debris_min_size_px : hint_range(1, 3) = 1;
+uniform int debris_max_size_px : hint_range(1, 3) = 3;
+uniform float debris_spread : hint_range(0.0, 1.0) = 0.65;
+uniform float debris_origin_jitter : hint_range(0.0, 48.0) = 16.0;
+
+group_uniforms Cloudy_Smoke_Explosion;
+uniform int smoke_puff_count : hint_range(0, 14) = 8;
+uniform float smoke_radius_max : hint_range(8.0, 96.0) = 42.0;
+uniform float smoke_lifetime : hint_range(0.15, 2.5) = 0.75;
+// Keep subtle (0.30-0.50) so puffs read as soft dusty clouds rather than solid blobs
+uniform float smoke_opacity : hint_range(0.0, 1.0) = 0.42;
+uniform vec4 smoke_color_light : source_color = vec4(0.84, 0.78, 0.73, 1.0);
+uniform vec4 smoke_color_dark : source_color = vec4(0.39, 0.33, 0.36, 1.0);
+uniform bool smoke_dither_fade = true;
 
 // Driven per-asteroid on its duplicated ShaderMaterial by asteroid.gd
 uniform float seed = 1.0;
@@ -50,6 +68,19 @@ uniform float render_half_size = 128.0;
 uniform float art_pixel_world = 4.0;
 uniform vec2 pattern_origin_offset = vec2(0.0, 0.0);
 uniform float light_angle = -0.785398;
+
+// Runtime FX controls (animated by asteroid.gd)
+// debris_layer_filter: 0 = Both back & front, 1 = Back only, 2 = Front only
+uniform int debris_layer_filter : hint_range(0, 2) = 0;
+uniform bool hide_rock = false;
+uniform float debris_age = -1.0;
+uniform vec2 debris_origin_local = vec2(0.0, 0.0);
+uniform vec2 debris_dir_local = vec2(1.0, 0.0);
+uniform float debris_seed = 1.0;
+
+uniform float smoke_age = -1.0;
+uniform vec2 smoke_origin_local = vec2(0.0, 0.0);
+uniform float smoke_seed = 1.0;
 
 varying vec2 v_light_dir_local;
 varying vec4 v_modulate;
@@ -81,6 +112,15 @@ float value_noise(vec2 p, float s) {
 	float d = hash12(i + vec2(1.0, 1.0), s);
 	vec2 u = f * f * (3.0 - 2.0 * f);
 	return mix(a, b, u.x) + (c - a) * u.y * (1.0 - u.x) + (d - b) * u.x * u.y;
+}
+
+float bayer_4x4(vec2 cell) {
+	vec2 p = mod(floor(cell), 4.0);
+	vec2 p2 = mod(p, 2.0);
+	vec2 p4 = floor(p * 0.5);
+	float b2 = p2.x * 2.0 + p2.y * 3.0 - 4.0 * p2.x * p2.y;
+	float b4 = p4.x * 2.0 + p4.y * 3.0 - 4.0 * p4.x * p4.y;
+	return (b2 * 4.0 + b4 + 0.5) / 16.0;
 }
 
 float rock_hills(vec2 p, float s) {
@@ -141,13 +181,163 @@ vec3 eval_craters_uv(vec2 pat_pos, float s, float edge_height) {
 	return vec3(best_n * mask, best_ao * mask);
 }
 
-vec3 sample_fallback_palette(float t) {
-	if (t < 0.34) {
+vec3 sample_palette(float u) {
+	if (use_color_ramp) {
+		return texture(color_ramp, vec2(clamp(u, 0.0, 1.0), 0.5)).rgb;
+	}
+	if (u < 0.34) {
 		return color_shadow.rgb;
-	} else if (t < 0.67) {
+	} else if (u < 0.67) {
 		return color_mid.rgb;
 	}
 	return color_highlight.rgb;
+}
+
+// Evaluates 1-3 art-pixel space debris split into BACK (behind rock) and FRONT (over rock)
+void eval_break_debris(vec2 cur_cell, float texel_world, out vec4 out_back, out vec4 out_front) {
+	out_back = vec4(0.0);
+	out_front = vec4(0.0);
+	if (debris_age < 0.0 || debris_age >= debris_lifetime || debris_count <= 0) {
+		return;
+	}
+
+	float base_ang = (length(debris_dir_local) > 0.001)
+		? atan(debris_dir_local.y, debris_dir_local.x)
+		: 0.0;
+	float eff_t = (debris_drag > 0.01)
+		? (1.0 - exp(-debris_drag * debris_age)) / debris_drag
+		: debris_age;
+
+	int min_sz = min(debris_min_size_px, debris_max_size_px);
+	int max_sz = max(debris_min_size_px, debris_max_size_px);
+	float sz_span = float(max_sz - min_sz + 1);
+
+	for (int i = 0; i < 40; i++) {
+		if (i >= debris_count) {
+			break;
+		}
+		float fi = float(i);
+		float depth_roll = hash12(vec2(fi * 5.71, debris_seed + 19.3), seed + 61.0);
+		bool is_front = depth_roll < debris_over_ratio;
+
+		if (debris_layer_filter == 1 && is_front) {
+			continue;
+		}
+		if (debris_layer_filter == 2 && !is_front) {
+			continue;
+		}
+
+		vec2 r1 = hash22(vec2(fi * 1.37, debris_seed), seed + 13.0);
+		vec2 r2 = hash22(vec2(fi * 2.91, debris_seed + 5.7), seed + 29.0);
+		float r3 = hash12(vec2(fi * 4.13, debris_seed + 11.3), seed + 47.0);
+
+		float p_life = debris_lifetime * mix(0.55, 1.0, r2.y);
+		if (debris_age >= p_life) {
+			continue;
+		}
+		float life_frac = debris_age / p_life;
+
+		float start_sz = float(min_sz) + floor(r3 * sz_span);
+		float p_sz = max(1.0, ceil(start_sz * (1.0 - smoothstep(0.55, 1.0, life_frac))));
+
+		float ang = base_ang + (r1.x - 0.5) * 6.2831853 * debris_spread;
+		float spd = mix(debris_speed_min, debris_speed_max, r1.y);
+		vec2 jitter = (r2 - 0.5) * 2.0 * debris_origin_jitter;
+
+		vec2 p_pos = debris_origin_local + jitter + vec2(cos(ang), sin(ang)) * (spd * eff_t);
+		vec2 p_cell = floor(p_pos / texel_world);
+		vec2 delta = cur_cell - p_cell;
+
+		if (delta.x >= 0.0 && delta.x < p_sz && delta.y >= 0.0 && delta.y < p_sz) {
+			if (p_sz > 2.5 && delta.x > 1.5 && delta.y > 1.5) {
+				continue;
+			}
+			float alpha = (1.0 - smoothstep(0.75, 1.0, life_frac)) * debris_color.a;
+			vec4 col = vec4(debris_color.rgb, alpha);
+			if (is_front) {
+				if (col.a > out_front.a) {
+					out_front = col;
+				}
+			} else {
+				if (col.a > out_back.a) {
+					out_back = col;
+				}
+			}
+		}
+	}
+}
+
+// Evaluates subtle, billowy pixel-art smoke puffs on chunk destruction
+vec4 eval_smoke_cloud(vec2 q_pos, vec2 cur_cell) {
+	if (smoke_age < 0.0 || smoke_age >= smoke_lifetime || smoke_puff_count <= 0 || smoke_opacity <= 0.001) {
+		return vec4(0.0);
+	}
+
+	float t = clamp(smoke_age / max(smoke_lifetime, 0.001), 0.0, 1.0);
+	float expand = 1.0 - pow(1.0 - t, 2.3);
+	// Automatically clamp radius inside fixed 64/128/256 bounds so clouds never clip edges
+	float max_rad = min(smoke_radius_max, render_half_size * 0.90);
+
+	float density = 0.0;
+	vec2 n_acc = vec2(0.0);
+
+	for (int i = 0; i < 14; i++) {
+		if (i >= smoke_puff_count) {
+			break;
+		}
+		float fi = float(i);
+		vec2 r1 = hash22(vec2(fi * 1.93, smoke_seed), seed + 7.1);
+		vec2 r2 = hash22(vec2(fi * 3.47, smoke_seed + 9.2), seed + 23.7);
+
+		float ang = r1.x * 6.2831853;
+		float drift = max_rad * mix(0.14, 0.62, r1.y);
+		vec2 c_pos = smoke_origin_local + vec2(cos(ang), sin(ang)) * (drift * expand);
+
+		// Slight staggered growth per lobe for an organic billowing silhouette
+		float p_rad = max_rad * mix(0.28, 0.54, r2.x) * (0.42 + 0.58 * expand);
+		vec2 rel = q_pos - c_pos;
+		float dist = length(rel);
+
+		float billow = value_noise(rel * 0.06 + vec2(fi * 3.7, -smoke_age * 1.5), smoke_seed + 4.3);
+		float u = dist / max(p_rad * (0.80 + 0.38 * billow), 1.0);
+		float puff = clamp(1.0 - u * u, 0.0, 1.0);
+
+		density += puff * 0.72;
+		if (dist > 0.001) {
+			n_acc += (rel / dist) * puff;
+		}
+	}
+
+	density = clamp(density, 0.0, 1.0);
+	float dissolve = mix(0.16, 0.96, smoothstep(0.10, 1.0, t));
+	float edge_val = clamp((density - dissolve) / 0.30, 0.0, 1.0);
+	if (edge_val <= 0.001) {
+		return vec4(0.0);
+	}
+
+	float bayer = bayer_4x4(cur_cell);
+	if (smoke_dither_fade && edge_val < bayer) {
+		return vec4(0.0);
+	}
+
+	// Directional starlight shading across the cloudy lobes (dithered 2-tone)
+	vec2 cn = (length(n_acc) > 0.001) ? normalize(n_acc) : vec2(0.0);
+	float lit = clamp(dot(cn, v_light_dir_local) * 0.5 + 0.5, 0.0, 1.0);
+	float tone = step(0.42 + (bayer - 0.5) * 0.38, lit);
+	vec3 s_rgb = mix(smoke_color_dark.rgb, smoke_color_light.rgb, tone);
+
+	float alpha_fade = 1.0 - smoothstep(0.45, 1.0, t);
+	float s_alpha = smoke_opacity * alpha_fade * (smoke_dither_fade ? 1.0 : edge_val);
+	return vec4(s_rgb, s_alpha);
+}
+
+vec4 blend_over(vec4 dst, vec4 src) {
+	float out_a = src.a + dst.a * (1.0 - src.a);
+	if (out_a <= 0.0001) {
+		return vec4(0.0);
+	}
+	vec3 out_rgb = (src.rgb * src.a + dst.rgb * dst.a * (1.0 - src.a)) / out_a;
+	return vec4(out_rgb, out_a);
 }
 
 void vertex() {
@@ -166,88 +356,100 @@ void fragment() {
 	vec2 q_cell = floor(UV * tex_res);
 	vec2 q_uv = (q_cell + 0.5) / tex_res;
 
-	vec4 shape_data = texture(TEXTURE, q_uv);
-	if (shape_data.a < 0.5) {
-		discard;
-	}
-
 	float texel_world = max(art_pixel_world, 1.0);
-	// Offset into original parent coordinate frame so craters, hills & dither never jump after breaking!
 	vec2 q_pos = (q_uv - 0.5) * (render_half_size * 2.0);
-	vec2 pat_pos = q_pos + pattern_origin_offset;
-	vec2 dither_cell = floor(pat_pos / texel_world);
+	vec2 cur_cell = floor(q_pos / texel_world);
 
-	// 2. Soft Polyhedral Chunk Normal + Broad Rolling Hills + UV Craters
-	vec2 poly_n = (shape_data.rg * 2.0 - 1.0) * facet_normal_strength;
-	float edge_height = shape_data.b;
+	// 2. Evaluate layered debris (back & front) and cloudy smoke
+	vec4 debris_back;
+	vec4 debris_front;
+	eval_break_debris(cur_cell, texel_world, debris_back, debris_front);
+	vec4 smoke = eval_smoke_cloud(q_pos, cur_cell);
 
-	float h_c = rock_hills(pat_pos * hill_scale, seed);
-	float h_x = rock_hills((pat_pos + vec2(texel_world, 0.0)) * hill_scale, seed);
-	float h_y = rock_hills((pat_pos + vec2(0.0, texel_world)) * hill_scale, seed);
-	vec2 hill_n = -vec2(h_x - h_c, h_y - h_c) * (hill_bump * 10.0);
+	vec4 shape_data = hide_rock ? vec4(0.0) : texture(TEXTURE, q_uv);
 
-	vec3 crater = eval_craters_uv(pat_pos, seed, edge_height);
+	// 3. Empty space or FX-only overlay pass (back debris -> smoke -> front debris)
+	if (shape_data.a < 0.5) {
+		vec4 fx = debris_back;
+		fx = blend_over(fx, smoke);
+		fx = blend_over(fx, debris_front);
+		if (fx.a < 0.02) {
+			discard;
+		}
+		NORMAL_MAP = vec3(0.5, 0.5, 1.0);
+		COLOR = vec4(fx.rgb * v_modulate.rgb, fx.a * v_modulate.a);
+	} else {
+		// 4. Solid Rock Surface
+		vec2 pat_pos = q_pos + pattern_origin_offset;
+		vec2 dither_cell = floor(pat_pos / texel_world);
 
-	// 3. Sample Progressive Crack Map (depth, crack-wall UV normal, per-chunk albedo bias)
-	float crack_val = 0.0;
-	vec2 crack_wall_n = vec2(0.0);
-	float chunk_albedo_bias = 0.0;
+		vec2 poly_n = (shape_data.rg * 2.0 - 1.0) * facet_normal_strength;
+		float edge_height = shape_data.b;
 
-	if (has_crack_map) {
-		vec4 cdata = texture(crack_map, q_uv);
-		crack_val = cdata.r;
-		crack_wall_n = cdata.gb * 2.0 - 1.0;
-		chunk_albedo_bias = cdata.a - 0.5;
+		float h_c = rock_hills(pat_pos * hill_scale, seed);
+		float h_x = rock_hills((pat_pos + vec2(texel_world, 0.0)) * hill_scale, seed);
+		float h_y = rock_hills((pat_pos + vec2(0.0, texel_world)) * hill_scale, seed);
+		vec2 hill_n = -vec2(h_x - h_c, h_y - h_c) * (hill_bump * 10.0);
+
+		vec3 crater = eval_craters_uv(pat_pos, seed, edge_height);
+
+		float crack_val = 0.0;
+		vec2 crack_wall_n = vec2(0.0);
+		float chunk_albedo_bias = 0.0;
+
+		if (has_crack_map) {
+			vec4 cdata = texture(crack_map, q_uv);
+			crack_val = cdata.r;
+			crack_wall_n = cdata.gb * 2.0 - 1.0;
+			chunk_albedo_bias = cdata.a - 0.5;
+		}
+
+		float wall_mask = smoothstep(0.10, 0.50, crack_val) * (1.0 - smoothstep(0.68, 0.88, crack_val));
+		vec3 normal = normalize(vec3(
+			poly_n.x + hill_n.x + crater.x + crack_wall_n.x * crack_bevel_strength * smoothstep(0.08, 0.45, crack_val),
+			poly_n.y + hill_n.y + crater.y + crack_wall_n.y * crack_bevel_strength * smoothstep(0.08, 0.45, crack_val),
+			1.0
+		));
+
+		vec3 light_dir = normalize(vec3(v_light_dir_local, light_elevation));
+		float ndotl = clamp((dot(normal, light_dir) + 0.14) / 1.14, 0.0, 1.0);
+
+		vec3 half_vec = normalize(light_dir + vec3(0.0, 0.0, 1.0));
+		float crack_spec = pow(max(dot(normal, half_vec), 0.0), crack_shininess) * crack_specular_strength * wall_mask;
+
+		float shade = ndotl + (h_c - 0.5) * 0.14 + chunk_albedo_bias - crater.z + crack_spec * 0.45;
+		shade = clamp((shade - shadow_border) / max(highlight_border - shadow_border, 0.05), 0.0, 0.9999);
+
+		int steps = use_color_ramp ? color_steps : 3;
+		float bands = float(steps - 1);
+		float scaled = shade * bands;
+		float base_idx = floor(scaled);
+		float frac = fract(scaled);
+
+		float checker = mod(dither_cell.x + dither_cell.y, 2.0);
+		float half_d = dither_band_width * 0.5;
+
+		float final_idx = base_idx;
+		if (frac > 0.5 + half_d) {
+			final_idx = base_idx + 1.0;
+		} else if (frac > 0.5 - half_d) {
+			final_idx = base_idx + checker;
+		}
+		final_idx = clamp(final_idx, 0.0, bands);
+
+		float ramp_u = (final_idx + 0.5) / float(steps);
+		vec3 base_rgb = sample_palette(ramp_u);
+
+		float trough_mask = step(0.68, crack_val);
+		vec3 final_rgb = mix(base_rgb, crack_trough_color.rgb, trough_mask);
+		final_rgb = mix(final_rgb, crack_specular_color.rgb, clamp(crack_spec * 0.65, 0.0, 0.85) * (1.0 - trough_mask));
+
+		// 5. Composite subtle smoke & FOREGROUND debris cleanly OVER the rock (debris_back stays behind)
+		final_rgb = mix(final_rgb, smoke.rgb, smoke.a);
+		final_rgb = mix(final_rgb, debris_front.rgb, debris_front.a);
+
+		vec3 rock_nmap = vec3(normal.x, -normal.y, max(normal.z, 0.15)) * 0.5 + 0.5;
+		NORMAL_MAP = mix(rock_nmap, vec3(0.5, 0.5, 1.0), clamp(debris_front.a + smoke.a * 0.5, 0.0, 1.0));
+		COLOR = vec4(final_rgb * v_modulate.rgb, v_modulate.a);
 	}
-
-	// Tilt surface normal sharply along cracked walls so fractured lips reflect starlight & Light2D
-	float wall_mask = smoothstep(0.10, 0.50, crack_val) * (1.0 - smoothstep(0.68, 0.88, crack_val));
-	vec3 normal = normalize(vec3(
-		poly_n.x + hill_n.x + crater.x + crack_wall_n.x * crack_bevel_strength * smoothstep(0.08, 0.45, crack_val),
-		poly_n.y + hill_n.y + crater.y + crack_wall_n.y * crack_bevel_strength * smoothstep(0.08, 0.45, crack_val),
-		1.0
-	));
-
-	// Output full 3D normal (facets + craters + crack lips) for Godot PointLight2D / DirectionalLight2D
-	NORMAL_MAP = vec3(normal.x, -normal.y, max(normal.z, 0.15)) * 0.5 + 0.5;
-
-	// 4. Directional UV Starlight + Specular Reflection on Cracked Rock Walls
-	vec3 light_dir = normalize(vec3(v_light_dir_local, light_elevation));
-	float ndotl = clamp((dot(normal, light_dir) + 0.14) / 1.14, 0.0, 1.0);
-
-	vec3 half_vec = normalize(light_dir + vec3(0.0, 0.0, 1.0));
-	float crack_spec = pow(max(dot(normal, half_vec), 0.0), crack_shininess) * crack_specular_strength * wall_mask;
-
-	float shade = ndotl + (h_c - 0.5) * 0.14 + chunk_albedo_bias - crater.z + crack_spec * 0.45;
-	shade = clamp((shade - shadow_border) / max(highlight_border - shadow_border, 0.05), 0.0, 0.9999);
-
-	// 5. Localized PixelPlanets 1x1 Checkerboard Dithering across Color Ramp Bands
-	int steps = use_color_ramp ? color_steps : 3;
-	float bands = float(steps - 1);
-	float scaled = shade * bands;
-	float base_idx = floor(scaled);
-	float frac = fract(scaled);
-
-	float checker = mod(dither_cell.x + dither_cell.y, 2.0);
-	float half_d = dither_band_width * 0.5;
-
-	float final_idx = base_idx;
-	if (frac > 0.5 + half_d) {
-		final_idx = base_idx + 1.0;
-	} else if (frac > 0.5 - half_d) {
-		final_idx = base_idx + checker;
-	}
-	final_idx = clamp(final_idx, 0.0, bands);
-
-	float ramp_u = (final_idx + 0.5) / float(steps);
-	vec3 base_rgb = use_color_ramp
-		? texture(color_ramp, vec2(ramp_u, 0.5)).rgb
-		: sample_fallback_palette(ramp_u);
-
-	// 6. Composite Deep Fracture Trough + Specular Glint on Sunlit Crack Lips
-	float trough_mask = step(0.68, crack_val);
-	vec3 final_rgb = mix(base_rgb, crack_trough_color.rgb, trough_mask);
-	final_rgb = mix(final_rgb, crack_specular_color.rgb, clamp(crack_spec * 0.65, 0.0, 0.85) * (1.0 - trough_mask));
-
-	COLOR = vec4(final_rgb * v_modulate.rgb, v_modulate.a);
 }

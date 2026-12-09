@@ -27,9 +27,10 @@ enum ClusterShape {
 
 @export var custom_color_ramp: GradientTexture1D
 @export var resource_chunk_scene: PackedScene = preload("res://ResourceChunk.tscn")
-@export var drops_on_chunk_break: int = 1
-@export var drops_on_destroy_min: int = 2
-@export var drops_on_destroy_max: int = 3
+@export var drops_on_chunk_break: int = 0
+@export var drops_on_destroy_min: int = 0
+@export var drops_on_destroy_max: int = 1
+@export_range(0.0, 1.0) var small_chunk_drop_chance: float = 0.6
 
 @onready var polygon: Polygon2D = $Polygon2D
 @onready var base_collision_shape: CollisionShape2D = $CollisionShape2D
@@ -1224,16 +1225,16 @@ func _detach_chunk_island(chunk_ids: Array) -> void:
 
 	# Choose smallest fixed render tier (64 / 128 / 256) that fits without ANY scaling!
 	var new_tier: SizeTier
-	if max_span <= int(64 / art_pixel_size):
+	if max_span <= int(64.0 / float(art_pixel_size)):
 		new_tier = SizeTier.SMALL
-	elif max_span <= int(128 / art_pixel_size):
+	elif max_span <= int(128.0 / float(art_pixel_size)):
 		new_tier = SizeTier.MEDIUM
 	else:
 		new_tier = SizeTier.LARGE
 
 	var new_tex_size := maxi(8, int(round(float(new_tier) / float(art_pixel_size))))
-	var shift_x := min_x - int((new_tex_size - bw) / 2)
-	var shift_y := min_y - int((new_tex_size - bh) / 2)
+	var shift_x := min_x - int((new_tex_size - bw) / 2.0)
+	var shift_y := min_y - int((new_tex_size - bh) / 2.0)
 
 	var new_grid := PackedInt32Array()
 	new_grid.resize(new_tex_size * new_tex_size)
@@ -1282,6 +1283,10 @@ func _detach_chunk_island(chunk_ids: Array) -> void:
 	if outward.length_squared() < 0.01:
 		outward = Vector2.RIGHT.rotated(randf_range(0.0, TAU))
 
+	# Trigger 1-3 px shader debris puff along the fracture seam
+	var break_dir_local := origin_delta_local.normalized() if origin_delta_local.length_squared() > 0.01 else Vector2.RIGHT
+	_trigger_debris_burst(origin_delta_local * 0.55, break_dir_local)
+
 	call_deferred(
 		"_spawn_detached_region",
 		new_tier,
@@ -1297,7 +1302,6 @@ func _detach_chunk_island(chunk_ids: Array) -> void:
 
 	if drops_on_chunk_break > 0:
 		call_deferred("_spawn_resource_drops", drops_on_chunk_break, spawn_world)
-
 
 func _spawn_detached_region(
 	tier: SizeTier,
@@ -1347,9 +1351,91 @@ func _spawn_detached_region(
 
 
 func destroy_asteroid() -> void:
-	_spawn_resource_drops(randi_range(drops_on_destroy_min, drops_on_destroy_max), global_position)
+	# Play subtle cloudy smoke explosion + white debris burst on a self-freeing overlay
+	_spawn_fx_overlay(Vector2.ZERO, Vector2.RIGHT, randf_range(1.0, 999.0), true, true)
+	var is_smallest_unit := size_tier == SizeTier.SMALL or _chunks.size() <= 1
+	if is_smallest_unit and randf() < small_chunk_drop_chance:
+		var count := maxi(1, randi_range(drops_on_destroy_min, drops_on_destroy_max))
+		_spawn_resource_drops(count, global_position)
 	queue_free()
 
+func _spawn_fx_overlay(
+	origin_local: Vector2,
+	dir_local: Vector2,
+	fx_seed: float,
+	play_debris: bool,
+	play_smoke: bool
+) -> void:
+	if _mat == null or polygon == null:
+		return
+	var container := get_parent() if get_parent() != null else get_tree().current_scene
+	if container == null:
+		return
+
+	var fx_poly := Polygon2D.new()
+	fx_poly.texture = polygon.texture
+	fx_poly.polygon = polygon.polygon
+	fx_poly.uv = polygon.uv
+	fx_poly.antialiased = false
+	fx_poly.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	fx_poly.z_index = 10 # Draws cleanly OVER all asteroid chunks
+
+	var fx_mat := _mat.duplicate() as ShaderMaterial
+	fx_mat.set_shader_parameter(&"hide_rock", true)
+	fx_mat.set_shader_parameter(&"debris_age", -1.0)
+	fx_mat.set_shader_parameter(&"smoke_age", -1.0)
+	fx_poly.material = fx_mat
+
+	container.add_child(fx_poly)
+	fx_poly.global_position = global_position
+	fx_poly.global_rotation = global_rotation
+
+	var max_duration: float = 0.0
+	var tw := fx_poly.create_tween()
+	tw.set_parallel(true)
+
+	if play_debris:
+		var d_life: float = float(fx_mat.get_shader_parameter(&"debris_lifetime"))
+		if d_life <= 0.0:
+			d_life = 0.85
+		max_duration = maxf(max_duration, d_life)
+
+		# Use front-only filter (2) when splitting, or all particles (0) on full destruction
+		fx_mat.set_shader_parameter(&"debris_layer_filter", 0 if play_smoke else 2)
+		fx_mat.set_shader_parameter(&"debris_origin_local", origin_local)
+		fx_mat.set_shader_parameter(&"debris_dir_local", dir_local)
+		fx_mat.set_shader_parameter(&"debris_seed", fx_seed)
+		fx_mat.set_shader_parameter(&"debris_age", 0.0)
+		if play_smoke:
+			fx_mat.set_shader_parameter(&"debris_spread", 1.0)
+
+		tw.tween_method(
+			func(t: float) -> void:
+				fx_mat.set_shader_parameter(&"debris_age", t),
+			0.0,
+			d_life + 0.05,
+			d_life + 0.05
+		)
+
+	if play_smoke:
+		var s_life: float = float(fx_mat.get_shader_parameter(&"smoke_lifetime"))
+		if s_life <= 0.0:
+			s_life = 0.75
+		max_duration = maxf(max_duration, s_life)
+
+		fx_mat.set_shader_parameter(&"smoke_origin_local", origin_local)
+		fx_mat.set_shader_parameter(&"smoke_seed", fx_seed + 17.3)
+		fx_mat.set_shader_parameter(&"smoke_age", 0.0)
+
+		tw.tween_method(
+			func(t: float) -> void:
+				fx_mat.set_shader_parameter(&"smoke_age", t),
+			0.0,
+			s_life + 0.05,
+			s_life + 0.05
+		)
+
+	tw.chain().tween_callback(fx_poly.queue_free)
 
 func _spawn_resource_drops(count: int, origin_pos: Vector2 = Vector2.ZERO) -> void:
 	if resource_chunk_scene == null or count <= 0:
@@ -1408,3 +1494,33 @@ func _compute_chunk_centroid_px(target_cid: int) -> Vector2:
 				sum += Vector2(float(x) + 0.5, float(y) + 0.5)
 				count += 1
 	return sum / float(maxi(count, 1))
+	
+func _trigger_debris_burst(origin_local: Vector2, dir_local: Vector2) -> void:
+	if _mat == null:
+		return
+	var lifetime: float = float(_mat.get_shader_parameter(&"debris_lifetime"))
+	if lifetime <= 0.0:
+		lifetime = 0.85
+
+	var burst_seed: float = randf_range(1.0, 999.0)
+	var dir_n: Vector2 = dir_local.normalized() if dir_local.length_squared() > 0.001 else Vector2.RIGHT
+
+	# 1. Back-layer particles render on this asteroid behind the rock
+	_mat.set_shader_parameter(&"debris_layer_filter", 1)
+	_mat.set_shader_parameter(&"debris_origin_local", origin_local)
+	_mat.set_shader_parameter(&"debris_dir_local", dir_n)
+	_mat.set_shader_parameter(&"debris_seed", burst_seed)
+	_mat.set_shader_parameter(&"debris_age", 0.0)
+
+	var tw := create_tween()
+	tw.tween_method(
+		func(t: float) -> void:
+			if _mat != null:
+				_mat.set_shader_parameter(&"debris_age", t),
+		0.0,
+		lifetime + 0.05,
+		lifetime + 0.05
+	)
+
+	# 2. Front-layer particles render on a z_index=10 overlay ABOVE both parent & detached child chunks
+	_spawn_fx_overlay(origin_local, dir_n, burst_seed, true, false)
