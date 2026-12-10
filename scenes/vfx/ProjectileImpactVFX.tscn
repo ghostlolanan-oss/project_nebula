@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://bjlp4g4sqthkh"]
+
+[ext_resource type="Script" uid="uid://dxk2p4f1lrdg2" path="res://scenes/vfx/projectile_impact_vfx.gd" id="1_rngvt"]
+
+[node name="ProjectileImpactVfx" type="Node2D" unique_id=2041117997]
+script = ExtResource("1_rngvt")

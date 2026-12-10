@@ -42,6 +42,14 @@ const GALAXY_MARKER_SIZE: float = 6000.0
 @export var star_light_close_boost: float = 0.75
 @export var star_light_height: float = 160.0
 
+@export_group("Enemy Spawning")
+@export var sickle_raider_scene: PackedScene = preload("res://scenes/ships/SickleRaider.tscn")
+@export var raider_spawn_interval: float = 120.0 # 2 minutes
+@export var raider_spawn_radius_min: float = 650.0
+@export var raider_spawn_radius_max: float = 950.0
+@export var max_active_raiders: int = 3 # Set to 0 for unlimited
+@export var spawn_raider_on_start: bool = false
+
 var universe_time: float = 0.0
 var galaxy_data: Dictionary = {}
 var system_records: Array = []
@@ -80,9 +88,9 @@ func _ready() -> void:
 
 	_setup_camera_zoom()
 	_setup_star_light()
-
 	_update_streaming()
 	spawn_test_asteroid_field()
+	_setup_raider_spawner()
 
 	print(
 		"Galaxy generated (%s): %d sectors" % [
@@ -608,3 +616,44 @@ func _update_star_light() -> void:
 
 	var proximity := clampf(1.0 - (dist / UniverseGenerator.SYSTEM_RADIUS), 0.0, 1.0)
 	_star_light.energy = star_light_base_energy * (0.45 + 0.55 * proximity) + pow(proximity, 3.0) * star_light_close_boost
+
+func _setup_raider_spawner() -> void:
+	var spawn_timer := Timer.new()
+	spawn_timer.name = "SickleRaiderSpawnTimer"
+	spawn_timer.wait_time = raider_spawn_interval
+	spawn_timer.one_shot = false
+	spawn_timer.autostart = true
+	spawn_timer.timeout.connect(_spawn_sickle_raider_near_player)
+	add_child(spawn_timer)
+
+	if spawn_raider_on_start:
+		_spawn_sickle_raider_near_player()
+
+
+func _spawn_sickle_raider_near_player() -> void:
+	if sickle_raider_scene == null:
+		return
+
+	if max_active_raiders > 0 and get_tree().get_nodes_in_group("enemies").size() >= max_active_raiders:
+		return
+
+	var player := _get_player_ship()
+	if player == null:
+		return
+
+	var angle := randf() * TAU
+	var dist := randf_range(raider_spawn_radius_min, raider_spawn_radius_max)
+	var spawn_pos := player.global_position + Vector2.RIGHT.rotated(angle) * dist
+
+	var raider := sickle_raider_scene.instantiate() as Node2D
+	add_child(raider)
+	raider.global_position = spawn_pos
+	# Face the player on spawn (matches -Y forward orientation)
+	raider.rotation = (player.global_position - spawn_pos).angle() + PI * 0.5
+
+
+func _get_player_ship() -> Node2D:
+	var player := get_node_or_null("PlayerShip") as Node2D
+	if player != null:
+		return player
+	return get_tree().get_first_node_in_group("player") as Node2D

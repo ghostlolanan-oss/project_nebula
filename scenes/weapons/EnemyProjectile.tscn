@@ -1,0 +1,30 @@
+[gd_scene format=3 uid="uid://tpkv38pwhae0"]
+
+[ext_resource type="Script" uid="uid://cxog26qiw1krt" path="res://scenes/weapons/enemy_projectile.gd" id="1_bgwjr"]
+[ext_resource type="Shader" uid="uid://qswxtihdh7j7" path="res://shaders/enemy_plasma_projectile.gdshader" id="2_6wwqe"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_fpfgm"]
+radius = 16.0
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_fpfgm"]
+shader = ExtResource("2_6wwqe")
+shader_parameter/pixel_resolution = 16.0
+shader_parameter/pulse_speed = 7.4590003068025
+shader_parameter/pulse_amount = 0.0750000035625
+shader_parameter/core_color = Color(1, 0.98, 0.78, 1)
+shader_parameter/yellow_color = Color(1, 0.8, 0.16, 1)
+shader_parameter/orange_color = Color(1, 0.4, 0.04, 1)
+shader_parameter/rim_color = Color(0.8, 0.14, 0, 0.75)
+
+[node name="EnemyProjectile" type="Area2D" unique_id=1775472616]
+collision_layer = 8
+collision_mask = 3
+script = ExtResource("1_bgwjr")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1033442111]
+shape = SubResource("CircleShape2D_fpfgm")
+
+[node name="Sprite2D" type="ColorRect" parent="." unique_id=1843648943]
+material = SubResource("ShaderMaterial_fpfgm")
+custom_minimum_size = Vector2(16, 16)
+custom_maximum_size = Vector2(16, 16)

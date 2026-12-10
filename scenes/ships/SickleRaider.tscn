@@ -1,0 +1,30 @@
+[gd_scene format=3 uid="uid://blybist81d2o4"]
+
+[ext_resource type="Script" uid="uid://1afl3wsf0mvk" path="res://scenes/ships/sickle_raider.gd" id="1_gysqd"]
+[ext_resource type="Texture2D" uid="uid://7kfv1f7wl04b" path="res://assets/sickle_raider_128x128_strafe_sheet_1152x128.png" id="1_q0otp"]
+[ext_resource type="PackedScene" uid="uid://tpkv38pwhae0" path="res://scenes/weapons/EnemyProjectile.tscn" id="2_dt717"]
+[ext_resource type="Texture2D" uid="uid://cdvfulslmuhmo" path="res://assets/sickle_raider_128x128_strafe_normal_1152x128.png" id="2_gysqd"]
+
+[sub_resource type="CanvasTexture" id="CanvasTexture_fpfgm"]
+diffuse_texture = ExtResource("1_q0otp")
+normal_texture = ExtResource("2_gysqd")
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_q0otp"]
+radius = 44.0
+
+[node name="SickleRaider" type="CharacterBody2D" unique_id=905407770]
+script = ExtResource("1_gysqd")
+projectile_scene = ExtResource("2_dt717")
+max_health = 160.0
+
+[node name="Sprite2D" type="Sprite2D" parent="." unique_id=1239120313]
+texture_filter = 1
+texture = SubResource("CanvasTexture_fpfgm")
+hframes = 9
+frame = 4
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1689644578]
+shape = SubResource("CircleShape2D_q0otp")
+
+[node name="Muzzle" type="Marker2D" parent="." unique_id=1627594518]
+position = Vector2(41, -51)

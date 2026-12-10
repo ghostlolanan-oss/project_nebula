@@ -9,6 +9,7 @@
 
 [node name="SpaceWorld" type="Node2D" unique_id=176499777]
 script = ExtResource("1_yghvv")
+spawn_raider_on_start = true
 
 [node name="Parallax2D" type="Parallax2D" parent="." unique_id=983139471]
 z_index = -2
@@ -18,7 +19,6 @@ repeat_times = 6
 
 [node name="Bckgroung" type="Sprite2D" parent="Parallax2D" unique_id=1737068067]
 z_index = -10
-texture_filter = 1
 texture_repeat = 2
 position = Vector2(0, -4)
 texture = ExtResource("2_68saa")
