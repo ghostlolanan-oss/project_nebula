@@ -602,7 +602,7 @@ func _update_star_light() -> void:
 		"neutron_star_system":
 			_star_light.color = Color(0.68, 0.88, 1.0)
 		"black_hole_system":
-			_star_light.color = Color(0.92, 0.001, 0.951, 1.0)
+			_star_light.color = Color(0.922, 0.561, 0.953, 1.0)
 		_:
 			_star_light.color = Color(1.0, 0.94, 0.78)
 
