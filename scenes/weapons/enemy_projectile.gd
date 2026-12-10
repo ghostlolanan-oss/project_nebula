@@ -255,9 +255,14 @@ func _handle_hit(target: Node, surface_normal: Vector2) -> void:
 static func _get_radial_light_texture() -> GradientTexture2D:
 	if _shared_light_tex == null:
 		var grad := Gradient.new()
-		grad.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
-		grad.add_point(0.35, Color(1.0, 0.85, 0.55, 0.55))
-		grad.set_color(1, Color(0.0, 0.0, 0.0, 0.0))
+		grad.offsets = PackedFloat32Array([0.0, 0.25, 0.55, 0.80, 0.95])
+		grad.colors = PackedColorArray([
+			Color(1.0, 1.0, 1.0, 1.0),
+			Color(0.70, 0.60, 0.42, 0.70),
+			Color(0.28, 0.20, 0.10, 0.28),
+			Color(0.06, 0.04, 0.02, 0.06),
+			Color(0.0, 0.0, 0.0, 0.0),
+		])
 
 		var tex := GradientTexture2D.new()
 		tex.gradient = grad
