@@ -10,82 +10,93 @@ const CELESTIAL_BODY_SCENE = preload("res://scenes/celestial_body.tscn")
 const MARKER_BODY := {
 	"yellow_star_system": "yellow_star",
 	"red_dwarf_system": "red_dwarf",
+	"neutron_star_system": "neutron_star",
 	"black_hole_system": "black_hole",
 	"jump_gate": "jump_gate",
 }
 
-# Size of the (mostly invisible) galaxy-level marker sprites, world units.
 const GALAXY_MARKER_SIZE: float = 6000.0
 
-# A body is spawned once its surface is within the stream radius of the ship and
-# freed once it is further than stream radius * unload_margin. The radius grows
-# with camera zoom-out so you never see bodies pop in, capped by max_stream_radius.
+@export_group("Galaxy Generation")
+@export var universe_seed: int = 98765
+@export var galaxy_system_count: int = 42
+@export var galaxy_structure: UniverseGenerator.GalaxyStructure = UniverseGenerator.GalaxyStructure.SPIRAL_THREE_ARMED
+
+@export_group("Streaming")
 @export var min_stream_radius: float = 5000.0
 @export var max_stream_radius: float = 16000.0
 @export var unload_margin: float = 1.3
 @export var streaming_interval: float = 0.25
 @export var system_cache_limit: int = 24
 
-# ---- Orbits ----
-# Seconds of universe time per real second. 1 = normal; raise it to debug orbits.
+@export_group("Orbits")
 @export var orbit_time_scale: float = 1.0
 
-# ---- Camera Zoom ----
 @export_group("Camera Zoom")
 @export var zoom_in_level: float = 2.0
 @export var default_zoom: float = 1.0
 @export var zoom_out_level: float = 0.5
-
-var universe_time: float = 0.0
-var system_records: Array = []
-var galaxy_markers: Array[Node2D] = []
-var streaming_timer: float = 0.0
-
-var _cam: Camera2D
-var _zoom_levels: Array[float] = []
-var _zoom_index: int = 0
 
 @export_group("Star Lighting")
 @export var star_light_base_energy: float = 1.65
 @export var star_light_close_boost: float = 0.75
 @export var star_light_height: float = 160.0
 
+var universe_time: float = 0.0
+var galaxy_data: Dictionary = {}
+var system_records: Array = []
+var galaxy_markers: Array[Node2D] = []
+var streaming_timer: float = 0.0
+
+# Discovery tracking: system_seed -> true
+var discovered_systems: Dictionary = {}
+var _active_system_seed: int = 0
+
+var _cam: Camera2D
+var _zoom_levels: Array[float] = []
+var _zoom_index: int = 0
+
 var _star_light: PointLight2D
 var _active_star_pos: Vector2 = Vector2.ZERO
 var _active_star_type: String = "yellow_star_system"
 
-# system_seed -> generated system data. Pure function of the seed, so keeping it
-# is just a cache: bodies keep their identity/appearance no matter how often they
-# are streamed in and out.
 var system_cache: Dictionary = {}
-# system_seed -> Node2D that parents that system's live bodies (placed at the star)
 var system_roots: Dictionary = {}
-# system_seed -> { body_index -> { "node": Node2D, "visual": CelestialBody or null } }
 var live_bodies: Dictionary = {}
 
 
 func _ready() -> void:
+	UniverseGenerator.set_universe_seed(universe_seed)
 
-	UniverseGenerator.set_universe_seed(98765)
-
-	var galaxy_data: Dictionary = UniverseGenerator.generate_galaxy_data(0, 45)
+	galaxy_data = UniverseGenerator.generate_galaxy_data(0, galaxy_system_count, galaxy_structure)
 	system_records = galaxy_data["systems"]
 
 	_spawn_galaxy_markers(system_records, galaxy_data["core"])
 
+	player_ship.global_position = _find_start_position()
+	_mark_nearby_systems_discovered()
+
 	minimap.setup_minimap(player_ship, self)
 
-	player_ship.global_position = _find_start_position()
 	_setup_camera_zoom()
 	_setup_star_light()
 
 	_update_streaming()
 	spawn_test_asteroid_field()
 
-	print("Galaxy generated: ", system_records.size(), " systems")
+	print(
+		"Galaxy generated (%s): %d sectors" % [
+			galaxy_data["structure_name"],
+			galaxy_data["sectors"].size(),
+		]
+	)
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# Do not zoom the gameplay camera while scrolling inside the expanded galaxy map
+	if minimap != null and minimap.has_method(&"is_expanded") and minimap.is_expanded():
+		return
+
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			step_zoom(1)
@@ -105,8 +116,45 @@ func _process(delta: float) -> void:
 	streaming_timer += delta
 	if streaming_timer >= streaming_interval:
 		streaming_timer = 0.0
+		_mark_nearby_systems_discovered()
 		_update_streaming()
 		_update_live_orbits(true)
+
+
+# --------------------------------------------------
+# GALAXY MAP & DISCOVERY API (QUERIED BY MINIMAP)
+# --------------------------------------------------
+
+func get_galaxy_map_data() -> Dictionary:
+	return galaxy_data
+
+
+func is_system_discovered(system_seed: int) -> bool:
+	return discovered_systems.has(system_seed)
+
+
+func get_active_system_seed() -> int:
+	return _active_system_seed
+
+
+func _mark_nearby_systems_discovered() -> void:
+	if player_ship == null or galaxy_data.is_empty():
+		return
+	var ship_pos := player_ship.global_position
+	var discover_radius := UniverseGenerator.SYSTEM_RADIUS * 1.1
+	var nearest_seed := _active_system_seed
+	var nearest_dist_sq := INF
+
+	for sector in galaxy_data["sectors"]:
+		var s_pos: Vector2 = sector["world_pos"]
+		var d_sq := ship_pos.distance_squared_to(s_pos)
+		if d_sq < nearest_dist_sq:
+			nearest_dist_sq = d_sq
+			nearest_seed = int(sector["system_seed"])
+		if d_sq <= discover_radius * discover_radius:
+			discovered_systems[int(sector["system_seed"])] = true
+
+	_active_system_seed = nearest_seed
 
 
 # --------------------------------------------------
@@ -154,7 +202,6 @@ func _apply_zoom() -> void:
 # START POSITION
 # --------------------------------------------------
 
-# Park the ship just outside the first planet of the first real planetary system.
 func _find_start_position() -> Vector2:
 	for record in system_records:
 		if record["type"] != "yellow_star_system" and record["type"] != "red_dwarf_system":
@@ -164,6 +211,8 @@ func _find_start_position() -> Vector2:
 		var data := _get_system_data(record)
 		var bodies: Array = data["bodies"]
 		var positions := UniverseGenerator.get_body_positions(bodies, universe_time)
+		discovered_systems[int(record["system_seed"])] = true
+		_active_system_seed = int(record["system_seed"])
 
 		if bodies.size() > 1:
 			var planet: Dictionary = bodies[1]
@@ -181,11 +230,9 @@ func _find_start_position() -> Vector2:
 # --------------------------------------------------
 
 func _spawn_galaxy_markers(systems: Array, core: Dictionary) -> void:
-
 	galaxy_markers.clear()
 
 	for system in systems:
-
 		var marker := Node2D.new()
 		marker.name = system["type"] + "_" + str(system["system_seed"])
 		marker.position = system["world_pos"]
@@ -200,36 +247,28 @@ func _spawn_galaxy_markers(systems: Array, core: Dictionary) -> void:
 		galaxy_container.add_child(marker)
 		galaxy_markers.append(marker)
 
-	# Create the galactic black hole.
-	var core_node := Node2D.new()
-	core_node.name = "GalacticCore"
-	core_node.position = core["world_pos"]
-	core_node.z_index = -10
+	if not core.is_empty():
+		var core_node := Node2D.new()
+		core_node.name = "GalacticCore"
+		core_node.position = core["world_pos"]
+		core_node.z_index = -10
 
-	var black_hole := CELESTIAL_BODY_SCENE.instantiate() as CelestialBody
-	core_node.add_child(black_hole)
-	black_hole.setup(core, Vector2.ZERO)
+		var black_hole := CELESTIAL_BODY_SCENE.instantiate() as CelestialBody
+		core_node.add_child(black_hole)
+		black_hole.setup(core, Vector2.ZERO)
 
-	galaxy_container.add_child(core_node)
+		galaxy_container.add_child(core_node)
+
 	galaxy_container.visible = true
 
 
 func _get_marker_texture(system_type: String) -> Texture2D:
-	var color := Color.WHITE
-
-	match system_type:
-		"yellow_star_system":
-			color = Color(1.0, 0.851, 0.0, 0.0)
-		"red_dwarf_system":
-			color = Color(1.0, 0.0, 0.0, 0.0)
-		"black_hole_system":
-			color = Color(0.6, 0.0, 1.0, 0.0)
-		"jump_gate":
-			color = Color(0.0, 1.0, 1.0)
+	var color := Color(1.0, 1.0, 1.0, 0.0)
+	if system_type == "jump_gate":
+		color = UniverseGenerator.COLOR_JUMP_GATE
 
 	var img := Image.create(8, 8, false, Image.FORMAT_RGBA8)
 	img.fill(color)
-
 	return ImageTexture.create_from_image(img)
 
 
@@ -254,7 +293,6 @@ func _trim_system_cache() -> void:
 	if system_cache.size() <= system_cache_limit:
 		return
 
-	# Oldest first; never evict a system that has live bodies.
 	for cached_seed in system_cache.keys():
 		if system_cache.size() <= system_cache_limit:
 			break
@@ -263,7 +301,7 @@ func _trim_system_cache() -> void:
 
 
 # --------------------------------------------------
-# STREAMING  (centred on the player, not on any star)
+# STREAMING
 # --------------------------------------------------
 
 func _stream_radius() -> float:
@@ -286,7 +324,6 @@ func _update_streaming() -> void:
 		var system_seed: int = record["system_seed"]
 		var sys_pos: Vector2 = record["world_pos"]
 
-		# Whole system is out of range: nothing in it can be within range.
 		if player_pos.distance_to(sys_pos) > UniverseGenerator.SYSTEM_RADIUS + unload_radius:
 			if live_bodies.has(system_seed):
 				_release_system(system_seed)
@@ -310,7 +347,6 @@ func _update_streaming() -> void:
 				_despawn_body(system_seed, index)
 
 
-# Move every live body along its orbit. Cheap: only systems with live bodies.
 func _update_live_orbits(update_light: bool) -> void:
 	for system_seed in live_bodies:
 		var data: Dictionary = system_cache[system_seed]
@@ -322,7 +358,6 @@ func _update_live_orbits(update_light: bool) -> void:
 			(entry["node"] as Node2D).position = positions[index]
 
 			if update_light and entry["visual"] != null:
-				# The star sits at the system origin, so "towards the star" is just -position.
 				(entry["visual"] as CelestialBody).set_light_direction(
 					(-positions[index]).normalized()
 				)
@@ -340,7 +375,7 @@ func _get_system_root(record: Dictionary) -> Node2D:
 
 	var root := Node2D.new()
 	root.name = "System_" + str(system_seed)
-	root.position = record["world_pos"]   # the star's position; bodies are local to it
+	root.position = record["world_pos"]
 	world_container.add_child(root)
 
 	system_roots[system_seed] = root
@@ -403,14 +438,9 @@ func _on_body_approached(entering_node: Node2D, body_data: Dictionary) -> void:
 
 
 # --------------------------------------------------
-# RADAR  (queried by the minimap every frame)
+# RADAR  (queried by the collapsed minimap every frame)
 # --------------------------------------------------
-# Returns one dictionary per blip:
-#   pos, kind ("system" | "star" | "planet" | "moon" | "gate"), color,
-#   and for planets/moons also orbit_center + orbit_radius (to draw the orbit ring).
-#
-# Blips come from generated DATA, not from spawned nodes, so planets show up on
-# the radar long before they are streamed in (and keep moving while unloaded).
+
 func get_radar_contacts(
 	center: Vector2,
 	radar_range: float,
@@ -480,7 +510,6 @@ func spawn_test_asteroid_field() -> void:
 		if asteroid == null:
 			continue
 
-		# Pick a discrete render tier (256x256, 128x128, or 64x64) with matching health
 		var roll := rng.randf()
 		if roll < 0.35:
 			asteroid.size_tier = Asteroid.SizeTier.LARGE
@@ -492,7 +521,6 @@ func spawn_test_asteroid_field() -> void:
 			asteroid.size_tier = Asteroid.SizeTier.SMALL
 			asteroid.health = 20.0
 
-		# Set seed, tier, and health BEFORE add_child() so _ready() generates with them
 		asteroid.asteroid_seed = rng.randi()
 
 		var angle := rng.randf_range(0.0, TAU)
@@ -508,6 +536,7 @@ func spawn_test_asteroid_field() -> void:
 		asteroid.linear_velocity = drift * rng.randf_range(10.0, 45.0)
 
 	print("Spawned ", asteroid_count, " test asteroids")
+
 
 # --------------------------------------------------
 # STAR LIGHTING (LAYER 2 NORMAL-MAPPED SHIPS)
@@ -529,10 +558,10 @@ func _setup_star_light() -> void:
 	_star_light = PointLight2D.new()
 	_star_light.name = "StarLight"
 	_star_light.texture = tex
-	_star_light.texture_scale = 8.0 # 2048px span -> uniform plateau over player & nearby ships
+	_star_light.texture_scale = 8.0
 	_star_light.height = star_light_height
 	_star_light.blend_mode = Light2D.BLEND_MODE_ADD
-	_star_light.range_item_cull_mask = 2 # ONLY lights ships on Light Mask Layer 2
+	_star_light.range_item_cull_mask = 2
 	add_child(_star_light)
 
 	_refresh_nearest_star()
@@ -565,18 +594,17 @@ func _update_star_light() -> void:
 	var dist := to_star.length()
 	var dir := to_star / maxf(dist, 0.001) if dist > 0.01 else Vector2.UP
 
-	# Keep light 320px toward the star (or directly at star center when flying right over it)
 	_star_light.global_position = player_ship.global_position + dir * minf(dist, 320.0)
 
-	# Tint by star type
 	match _active_star_type:
 		"red_dwarf_system":
 			_star_light.color = Color(1.0, 0.62, 0.44)
+		"neutron_star_system":
+			_star_light.color = Color(0.68, 0.88, 1.0)
 		"black_hole_system":
-			_star_light.color = Color(1.0, 0.72, 0.48)
+			_star_light.color = Color(0.92, 0.001, 0.951, 1.0)
 		_:
 			_star_light.color = Color(1.0, 0.94, 0.78)
 
-	# Brighten smoothly when flying close to the star; dim slightly in deep interstellar space
 	var proximity := clampf(1.0 - (dist / UniverseGenerator.SYSTEM_RADIUS), 0.0, 1.0)
 	_star_light.energy = star_light_base_energy * (0.45 + 0.55 * proximity) + pow(proximity, 3.0) * star_light_close_boost

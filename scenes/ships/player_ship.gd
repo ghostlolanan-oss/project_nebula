@@ -29,13 +29,6 @@ func _ready() -> void:
 	ship_sprite = get_node_or_null("Sprite2D")
 
 
-func _input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.pressed:
-		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			_zoom_camera(1.15)
-		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_zoom_camera(0.85)
-
 
 func _zoom_camera(factor: float) -> void:
 	if cam == null:
