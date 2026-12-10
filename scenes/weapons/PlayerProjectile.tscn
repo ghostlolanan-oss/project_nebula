@@ -1,0 +1,58 @@
+[gd_scene format=3 uid="uid://cdmg6jkrkqsuc"]
+
+[ext_resource type="Script" uid="uid://cxog26qiw1krt" path="res://scenes/weapons/enemy_projectile.gd" id="1_pe6yo"]
+[ext_resource type="Shader" uid="uid://qswxtihdh7j7" path="res://shaders/enemy_plasma_projectile.gdshader" id="2_x3nc5"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_fpfgm"]
+radius = 8.0
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_fpfgm"]
+shader = ExtResource("2_x3nc5")
+shader_parameter/canvas_pixels = 32.0
+shader_parameter/projectile_diameter_px = 30.0
+shader_parameter/pulse_speed = 7.4590003068025
+shader_parameter/pulse_amount = 0.0750000035625
+shader_parameter/projectile_fade_end = 0.22
+shader_parameter/projectile_shrink_curve = 1.6
+shader_parameter/particle_count = 12
+shader_parameter/particle_spread_deg = 58.0
+shader_parameter/particle_min_dist = 14.0
+shader_parameter/particle_max_dist = 28.0
+shader_parameter/particle_wave_amp = 3.8
+shader_parameter/particle_wave_freq = 18.0
+shader_parameter/particle_fade_start = 0.55
+shader_parameter/impact_progress = 0.0
+shader_parameter/rebound_dir = Vector2(-1, 0)
+shader_parameter/seed = 0.0
+shader_parameter/core_color = Color(1, 0.98, 0.78, 1)
+shader_parameter/yellow_color = Color(1, 0.8, 0.16, 1)
+shader_parameter/orange_color = Color(1, 0.4, 0.04, 1)
+shader_parameter/rim_color = Color(0.8, 0.14, 0, 0.75)
+
+[node name="EnemyProjectile" type="Area2D" unique_id=1775472616]
+texture_filter = 1
+collision_layer = 30
+collision_mask = 10
+script = ExtResource("1_pe6yo")
+projectile_fade_duration = 0.05
+projectile_shrink_curve = 1.5
+particle_count = 6
+particle_spread_deg = 135.0
+particle_min_dist = 21.0
+particle_max_dist = 36.0
+particle_wave_amp = 1.4
+particle_wave_freq = 5.0
+particle_fade_start = 0.75
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1033442111]
+shape = SubResource("CircleShape2D_fpfgm")
+
+[node name="Sprite2D" type="ColorRect" parent="." unique_id=1843648943]
+texture_filter = 1
+material = SubResource("ShaderMaterial_fpfgm")
+custom_minimum_size = Vector2(16, 16)
+custom_maximum_size = Vector2(16, 16)
+offset_left = -8.0
+offset_top = -8.0
+offset_right = 8.0
+offset_bottom = 8.0

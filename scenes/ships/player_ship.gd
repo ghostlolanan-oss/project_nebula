@@ -9,7 +9,7 @@ extends CharacterBody2D
 @export var braking_strength: float = 4.0
 @export var bank_speed: float = 6.0 # How fast the ship tilts into a strafe
 
-const PROJECTILE_SCENE = preload("res://Projectile.tscn")
+@export var projectile_scene: PackedScene = preload("res://scenes/weapons/PlayerProjectile.tscn")
 
 var cam: Camera2D
 var ship_sprite: Sprite2D
@@ -98,9 +98,18 @@ func _update_banking_animation(strafe_input: float, delta: float) -> void:
 
 
 func shoot() -> void:
-	var projectile = PROJECTILE_SCENE.instantiate()
-	var direction := Vector2.UP.rotated(rotation)
+	if projectile_scene == null:
+		return
 
-	get_tree().current_scene.add_child(projectile)
-	projectile.global_position = global_position + direction * 35.0
-	projectile.direction = direction
+	var forward := -global_transform.y # PlayerShip faces Up (-Y)
+	# If you have a Muzzle Marker2D, replace the line below with:
+	# var spawn_pos := muzzle.global_position + forward * 14.0
+	var spawn_pos := global_position + forward * 64.0
+
+	var proj := projectile_scene.instantiate() as EnemyProjectile
+	proj.shooter = self
+	proj.direction = forward
+	proj.rotation = forward.angle()
+
+	get_tree().current_scene.add_child(proj)
+	proj.global_position = spawn_pos

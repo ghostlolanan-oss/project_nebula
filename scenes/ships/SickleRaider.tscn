@@ -13,9 +13,13 @@ normal_texture = ExtResource("2_gysqd")
 radius = 44.0
 
 [node name="SickleRaider" type="CharacterBody2D" unique_id=905407770]
+collision_layer = 7
 script = ExtResource("1_gysqd")
 projectile_scene = ExtResource("2_dt717")
 max_health = 160.0
+drift_distance_min = 141.16
+debris_chunk_count = 15
+small_debris_count = 56
 
 [node name="Sprite2D" type="Sprite2D" parent="." unique_id=1239120313]
 texture_filter = 1
