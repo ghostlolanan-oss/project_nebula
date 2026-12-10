@@ -25,6 +25,7 @@ func _register_sectors_with_background(sectors: Array) -> void:
 		})
 	space_bg.configure_star_systems(bg_systems)
 
+
 @onready var galaxy_container: Node2D = $GalaxyContainer
 @onready var world_container: Node2D = $WorldContainer
 @onready var player_ship: CharacterBody2D = $PlayerShip
@@ -54,8 +55,12 @@ const GALAXY_MARKER_SIZE: float = 6000.0
 @export var streaming_interval: float = 0.25
 @export var system_cache_limit: int = 24
 
-@export_group("Orbits")
-@export var orbit_time_scale: float = 1.0
+@export_group("Celestial Controls")
+@export var live_sync_celestial_controls: bool = true
+@export var show_world_constellation_lines: bool = true
+@export var world_constellation_color: Color = Color(0.24, 0.72, 0.62, 0.16)
+@export var world_constellation_dash_len: float = 140.0
+@export var world_constellation_gap_len: float = 160.0
 
 @export_group("Camera Zoom")
 @export var zoom_in_level: float = 2.0
@@ -75,7 +80,6 @@ const GALAXY_MARKER_SIZE: float = 6000.0
 @export var max_active_raiders: int = 3 # Set to 0 for unlimited
 @export var spawn_raider_on_start: bool = false
 
-var universe_time: float = 0.0
 var galaxy_data: Dictionary = {}
 var system_records: Array = []
 var galaxy_markers: Array[Node2D] = []
@@ -93,13 +97,20 @@ var _star_light: PointLight2D
 var _active_star_pos: Vector2 = Vector2.ZERO
 var _active_star_type: String = "yellow_star_system"
 
+var _galactic_core_visual: CelestialBody = null
+var _galactic_core_data: Dictionary = {}
+var _jump_gate_markers: Array[Sprite2D] = []
+var _last_celestial_fingerprint: int = 0
+
 var system_cache: Dictionary = {}
 var system_roots: Dictionary = {}
+var system_constellation_nodes: Dictionary = {}
 var live_bodies: Dictionary = {}
 
 
 func _ready() -> void:
 	UniverseGenerator.set_universe_seed(universe_seed)
+	_last_celestial_fingerprint = UniverseGenerator.get_settings_fingerprint()
 
 	galaxy_data = UniverseGenerator.generate_galaxy_data(0, galaxy_system_count, galaxy_structure)
 	system_records = galaxy_data["systems"]
@@ -127,7 +138,7 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	# Do not zoom the gameplay camera while scrolling inside the expanded galaxy map
+	# Do not zoom the gameplay camera while scrolling inside the full galaxy map
 	if minimap != null and minimap.has_method(&"is_expanded") and minimap.is_expanded():
 		return
 
@@ -143,16 +154,66 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
-	universe_time += delta * orbit_time_scale
-	_update_live_orbits(false)
 	_update_star_light()
 
 	streaming_timer += delta
 	if streaming_timer >= streaming_interval:
 		streaming_timer = 0.0
+		if live_sync_celestial_controls:
+			var fp := UniverseGenerator.get_settings_fingerprint()
+			if fp != _last_celestial_fingerprint:
+				_last_celestial_fingerprint = fp
+				refresh_live_celestial_bodies()
+		_sync_constellation_line_visibility()
 		_mark_nearby_systems_discovered()
 		_update_streaming()
-		_update_live_orbits(true)
+
+
+func _sync_constellation_line_visibility() -> void:
+	for sys_seed in system_constellation_nodes:
+		var line_node := system_constellation_nodes[sys_seed] as Node2D
+		if line_node != null and is_instance_valid(line_node):
+			line_node.visible = show_world_constellation_lines
+
+
+# Live-applies UniverseGenerator render & scaling changes to all spawned celestial bodies.
+func refresh_live_celestial_bodies() -> void:
+	for system_seed in live_bodies:
+		var entries: Dictionary = live_bodies[system_seed]
+		for index in entries:
+			var entry: Dictionary = entries[index]
+			var body: Dictionary = entry["body"]
+			var body_type: String = str(body["type"])
+			var new_size := UniverseGenerator.get_body_world_diameter(body_type)
+			var cfg := UniverseGenerator.get_body_render_config(body_type)
+
+			body["size_px"] = new_size
+			body["render_config"] = cfg
+
+			var visual := entry["visual"] as CelestialBody
+			if visual != null and is_instance_valid(visual):
+				visual.apply_render_config(cfg, new_size)
+
+			var shape := entry["interact_shape"] as CircleShape2D
+			if shape != null:
+				shape.radius = (new_size * 0.5) + 120.0
+
+	if _galactic_core_visual != null and is_instance_valid(_galactic_core_visual) and not _galactic_core_data.is_empty():
+		var core_type: String = str(_galactic_core_data.get("type", "supermassive_black_hole"))
+		var core_size := UniverseGenerator.get_body_world_diameter(core_type)
+		var core_cfg := UniverseGenerator.get_body_render_config(core_type)
+		_galactic_core_data["size_px"] = core_size
+		_galactic_core_data["render_config"] = core_cfg
+		_galactic_core_visual.apply_render_config(core_cfg, core_size)
+
+	var gate_cfg := UniverseGenerator.get_body_render_config("jump_gate")
+	var gate_size := UniverseGenerator.get_body_world_diameter("jump_gate")
+	var gate_vis_scale := float(gate_cfg["visual_scale"])
+	var gate_enabled := bool(gate_cfg["render_enabled"])
+	for gate_sprite in _jump_gate_markers:
+		if gate_sprite != null and is_instance_valid(gate_sprite):
+			gate_sprite.visible = gate_enabled
+			gate_sprite.scale = Vector2.ONE * ((gate_size * gate_vis_scale) / 8.0)
 
 
 # --------------------------------------------------
@@ -169,6 +230,9 @@ func is_system_discovered(system_seed: int) -> bool:
 
 func get_active_system_seed() -> int:
 	return _active_system_seed
+
+func get_system_map_data(sector_record: Dictionary) -> Dictionary:
+	return _get_system_data(sector_record)
 
 
 func _mark_nearby_systems_discovered() -> void:
@@ -244,7 +308,7 @@ func _find_start_position() -> Vector2:
 		var sys_pos: Vector2 = record["world_pos"]
 		var data := _get_system_data(record)
 		var bodies: Array = data["bodies"]
-		var positions := UniverseGenerator.get_body_positions(bodies, universe_time)
+		var positions := UniverseGenerator.get_body_positions(bodies)
 		discovered_systems[int(record["system_seed"])] = true
 		_active_system_seed = int(record["system_seed"])
 
@@ -252,7 +316,9 @@ func _find_start_position() -> Vector2:
 			var planet: Dictionary = bodies[1]
 			var planet_pos := positions[1]
 			var away := planet_pos.normalized()
-			return sys_pos + planet_pos + away * (float(planet["size_px"]) * 0.5 + 600.0)
+			var visual_scale: float = float(planet.get("render_config", {}).get("visual_scale", 1.0))
+			var safe_radius: float = float(planet["size_px"]) * 0.5 * maxf(1.0, visual_scale)
+			return sys_pos + planet_pos + away * (safe_radius + 600.0)
 
 		return sys_pos + Vector2(8000.0, 0.0)
 
@@ -265,6 +331,14 @@ func _find_start_position() -> Vector2:
 
 func _spawn_galaxy_markers(systems: Array, core: Dictionary) -> void:
 	galaxy_markers.clear()
+	_jump_gate_markers.clear()
+	_galactic_core_visual = null
+	_galactic_core_data = {}
+
+	var gate_cfg := UniverseGenerator.get_body_render_config("jump_gate")
+	var gate_size := UniverseGenerator.get_body_world_diameter("jump_gate")
+	var gate_vis_scale := float(gate_cfg["visual_scale"])
+	var gate_enabled := bool(gate_cfg["render_enabled"])
 
 	for system in systems:
 		var marker := Node2D.new()
@@ -275,7 +349,12 @@ func _spawn_galaxy_markers(systems: Array, core: Dictionary) -> void:
 		var sprite := Sprite2D.new()
 		sprite.texture = _get_marker_texture(system["type"])
 		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		sprite.scale = Vector2.ONE * (GALAXY_MARKER_SIZE / 8.0)
+		if system["type"] == "jump_gate":
+			sprite.scale = Vector2.ONE * ((gate_size * gate_vis_scale) / 8.0)
+			sprite.visible = gate_enabled
+			_jump_gate_markers.append(sprite)
+		else:
+			sprite.scale = Vector2.ONE * (GALAXY_MARKER_SIZE / 8.0)
 
 		marker.add_child(sprite)
 		galaxy_container.add_child(marker)
@@ -285,12 +364,14 @@ func _spawn_galaxy_markers(systems: Array, core: Dictionary) -> void:
 		var core_node := Node2D.new()
 		core_node.name = "GalacticCore"
 		core_node.position = core["world_pos"]
-		core_node.z_index = -10
+		core_node.z_index = 0
 
 		var black_hole := CELESTIAL_BODY_SCENE.instantiate() as CelestialBody
 		core_node.add_child(black_hole)
 		black_hole.setup(core, Vector2.ZERO)
 
+		_galactic_core_visual = black_hole
+		_galactic_core_data = core
 		galaxy_container.add_child(core_node)
 
 	galaxy_container.visible = true
@@ -335,7 +416,7 @@ func _trim_system_cache() -> void:
 
 
 # --------------------------------------------------
-# STREAMING
+# STREAMING (STATIC CONSTELLATION POSITIONS)
 # --------------------------------------------------
 
 func _stream_radius() -> float:
@@ -365,14 +446,16 @@ func _update_streaming() -> void:
 
 		var data := _get_system_data(record)
 		var bodies: Array = data["bodies"]
-		var positions := UniverseGenerator.get_body_positions(bodies, universe_time)
+		var positions := UniverseGenerator.get_body_positions(bodies)
 
 		for body in bodies:
 			var index: int = body["index"]
-			var surface_dist := (
-				player_pos.distance_to(sys_pos + positions[index])
-				- float(body["size_px"]) * 0.5
+			var body_type: String = str(body["type"])
+			var body_radius: float = maxf(
+				float(body["size_px"]) * 0.5,
+				UniverseGenerator.get_body_visual_extent_radius(body_type)
 			)
+			var surface_dist := player_pos.distance_to(sys_pos + positions[index]) - body_radius
 			var is_live: bool = live_bodies.has(system_seed) and live_bodies[system_seed].has(index)
 
 			if not is_live and surface_dist <= load_radius:
@@ -381,24 +464,8 @@ func _update_streaming() -> void:
 				_despawn_body(system_seed, index)
 
 
-func _update_live_orbits(update_light: bool) -> void:
-	for system_seed in live_bodies:
-		var data: Dictionary = system_cache[system_seed]
-		var positions := UniverseGenerator.get_body_positions(data["bodies"], universe_time)
-		var entries: Dictionary = live_bodies[system_seed]
-
-		for index in entries:
-			var entry: Dictionary = entries[index]
-			(entry["node"] as Node2D).position = positions[index]
-
-			if update_light and entry["visual"] != null:
-				(entry["visual"] as CelestialBody).set_light_direction(
-					(-positions[index]).normalized()
-				)
-
-
 # --------------------------------------------------
-# CELESTIAL BODY SPAWNING
+# CELESTIAL BODY SPAWNING & WORLD CONSTELLATION LINES
 # --------------------------------------------------
 
 func _get_system_root(record: Dictionary) -> Node2D:
@@ -414,7 +481,62 @@ func _get_system_root(record: Dictionary) -> Node2D:
 
 	system_roots[system_seed] = root
 	live_bodies[system_seed] = {}
+
+	# Add subtle dashed world-space constellation lines for this system
+	var data := _get_system_data(record)
+	var line_layer := _build_constellation_line_node(data)
+	if line_layer != null:
+		line_layer.visible = show_world_constellation_lines
+		root.add_child(line_layer)
+		system_constellation_nodes[system_seed] = line_layer
+
 	return root
+
+
+func _build_constellation_line_node(data: Dictionary) -> Node2D:
+	var edges: Array = data.get("constellation_edges", [])
+	if edges.is_empty():
+		return null
+
+	var bodies: Array = data["bodies"]
+	var positions := UniverseGenerator.get_body_positions(bodies)
+	var holder := Node2D.new()
+	holder.name = "ConstellationLines"
+	holder.z_index = -9
+
+	var seg_step := maxf(world_constellation_dash_len + world_constellation_gap_len, 40.0)
+	var dash_len := maxf(world_constellation_dash_len, 16.0)
+
+	for edge in edges:
+		var e: Vector2i = edge
+		var a := positions[e.x]
+		var b := positions[e.y]
+		var delta := b - a
+		var dist := delta.length()
+		if dist < 200.0:
+			continue
+
+		var dir := delta / dist
+		var pad_a: float = float(bodies[e.x]["size_px"]) * 0.65
+		var pad_b: float = float(bodies[e.y]["size_px"]) * 0.65
+		var start_d := pad_a
+		var end_d := dist - pad_b
+		if end_d <= start_d + 40.0:
+			continue
+
+		var d := start_d
+		while d < end_d:
+			var seg_end := minf(d + dash_len, end_d)
+			var line := Line2D.new()
+			line.width = 4.0
+			line.default_color = world_constellation_color
+			line.antialiased = false
+			line.add_point(a + dir * d)
+			line.add_point(a + dir * seg_end)
+			holder.add_child(line)
+			d += seg_step
+
+	return holder
 
 
 func _spawn_body(record: Dictionary, body: Dictionary, local_pos: Vector2) -> void:
@@ -422,7 +544,9 @@ func _spawn_body(record: Dictionary, body: Dictionary, local_pos: Vector2) -> vo
 	var root := _get_system_root(record)
 
 	var body_type: String = body["type"]
-	var size: float = body["size_px"]
+	var size: float = UniverseGenerator.get_body_world_diameter(body_type)
+	body["size_px"] = size
+	body["render_config"] = UniverseGenerator.get_body_render_config(body_type)
 
 	var body_node := Node2D.new()
 	body_node.name = "%s_%d" % [body_type, int(body["seed"])]
@@ -432,7 +556,8 @@ func _spawn_body(record: Dictionary, body: Dictionary, local_pos: Vector2) -> vo
 	if CelestialBody.RECIPES.has(body_type):
 		visual = CELESTIAL_BODY_SCENE.instantiate() as CelestialBody
 		body_node.add_child(visual)
-		visual.setup(body, (-local_pos).normalized())
+		var dir_to_star := (-local_pos).normalized() if local_pos.length_squared() > 0.001 else Vector2.ZERO
+		visual.setup(body, dir_to_star)
 
 	var interact_area := Area2D.new()
 	var col_shape := CollisionShape2D.new()
@@ -447,6 +572,8 @@ func _spawn_body(record: Dictionary, body: Dictionary, local_pos: Vector2) -> vo
 	live_bodies[system_seed][int(body["index"])] = {
 		"node": body_node,
 		"visual": visual,
+		"body": body,
+		"interact_shape": circle,
 	}
 
 
@@ -463,6 +590,7 @@ func _release_system(system_seed: int) -> void:
 	if system_roots.has(system_seed):
 		(system_roots[system_seed] as Node2D).queue_free()
 		system_roots.erase(system_seed)
+	system_constellation_nodes.erase(system_seed)
 	live_bodies.erase(system_seed)
 
 
@@ -472,16 +600,17 @@ func _on_body_approached(entering_node: Node2D, body_data: Dictionary) -> void:
 
 
 # --------------------------------------------------
-# RADAR  (queried by the collapsed minimap every frame)
+# RADAR  (queried by the minimap every frame)
 # --------------------------------------------------
 
-func get_radar_contacts(
+func get_radar_data(
 	center: Vector2,
 	radar_range: float,
 	show_bodies: bool,
 	show_moons: bool
-) -> Array:
+) -> Dictionary:
 	var contacts: Array = []
+	var constellation_lines: Array = []
 	var half := radar_range * 0.5
 
 	for record in system_records:
@@ -492,11 +621,11 @@ func get_radar_contacts(
 		var detailed: bool = (
 			show_bodies
 			and sys_type != "jump_gate"
-			and dist <= half * 1.42 + UniverseGenerator.SYSTEM_RADIUS
+			and dist <= half * 1.65 + UniverseGenerator.SYSTEM_RADIUS
 		)
 
 		if not detailed:
-			if dist <= half * 1.5:
+			if dist <= half * 1.75:
 				var marker_type: String = MARKER_BODY.get(sys_type, "yellow_star")
 				contacts.append({
 					"pos": sys_pos,
@@ -507,7 +636,15 @@ func get_radar_contacts(
 
 		var data := _get_system_data(record)
 		var bodies: Array = data["bodies"]
-		var positions := UniverseGenerator.get_body_positions(bodies, universe_time)
+		var positions := UniverseGenerator.get_body_positions(bodies)
+
+		var edges: Array = data.get("constellation_edges", [])
+		for edge in edges:
+			var e: Vector2i = edge
+			constellation_lines.append({
+				"a": sys_pos + positions[e.x],
+				"b": sys_pos + positions[e.y],
+			})
 
 		for body in bodies:
 			var body_class: String = body["class"]
@@ -515,17 +652,26 @@ func get_radar_contacts(
 				continue
 
 			var index: int = body["index"]
-			var contact := {
+			contacts.append({
 				"pos": sys_pos + positions[index],
 				"kind": body_class,
+				"type": body["type"],
 				"color": UniverseGenerator.BODY_COLOR[body["type"]],
-			}
-			if body["parent"] >= 0:
-				contact["orbit_center"] = sys_pos + positions[int(body["parent"])]
-				contact["orbit_radius"] = float(body["orbit_radius"])
-			contacts.append(contact)
+			})
 
-	return contacts
+	return {
+		"contacts": contacts,
+		"constellation_lines": constellation_lines,
+	}
+
+
+func get_radar_contacts(
+	center: Vector2,
+	radar_range: float,
+	show_bodies: bool,
+	show_moons: bool
+) -> Array:
+	return get_radar_data(center, radar_range, show_bodies, show_moons)["contacts"]
 
 
 # --------------------------------------------------
@@ -642,6 +788,7 @@ func _update_star_light() -> void:
 
 	var proximity := clampf(1.0 - (dist / UniverseGenerator.SYSTEM_RADIUS), 0.0, 1.0)
 	_star_light.energy = star_light_base_energy * (0.45 + 0.55 * proximity) + pow(proximity, 3.0) * star_light_close_boost
+
 
 func _setup_raider_spawner() -> void:
 	var spawn_timer := Timer.new()

@@ -12,6 +12,7 @@ script = ExtResource("1_yghvv")
 universe_seed = 98745
 galaxy_system_count = 69
 galaxy_structure = 5
+max_stream_radius = 10000.0
 spawn_raider_on_start = true
 
 [node name="SpaceBackground" parent="." unique_id=1085026131 instance=ExtResource("2_4sap4")]
@@ -31,6 +32,7 @@ visible = false
 [node name="HUD" type="CanvasLayer" parent="." unique_id=956666908]
 
 [node name="MinimapDisplay" type="TextureRect" parent="HUD" unique_id=190060694]
+texture_filter = 1
 offset_right = 40.0
 offset_bottom = 40.0
 script = ExtResource("4_5skwe")

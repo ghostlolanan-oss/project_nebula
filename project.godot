@@ -16,9 +16,9 @@ config/icon="res://icon.svg"
 
 [autoload]
 
-UniverseGenerator="*uid://b5wwjl686dyga"
 Projectile="*uid://bgcbnvjfcjjnb"
 Inventory="*uid://b5qhsx7wrn0fj"
+UniverseGenerator="*uid://dsb4k6tkt8mey"
 
 [display]
 

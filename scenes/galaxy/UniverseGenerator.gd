@@ -5,7 +5,7 @@ extends Node
 # =====================================================================
 const BLUEPRINT_SIZE: int = 640
 
-# World units per BODY_SIZE step. A size-2 planet is 2 * 600 = 1200 units wide.
+# Default world units per BODY_SIZE step. A size-2 planet is 2 * 600 = 1200 units wide.
 const BODY_UNIT: float = 600.0
 
 # Furthest anything inside one star system may be from its star.
@@ -39,13 +39,165 @@ const SECTOR_PREFIXES: PackedStringArray = [
 ]
 
 # =====================================================================
-#  ORBITS  (Kepler-style)
+#  GLOBAL, CATEGORY & PER-TYPE RENDER + SCALING CONTROLS
+#  NOTE: Shader pixel resolution (resolution_px) is completely
+#  independent of body_unit, world_scale, and visual_scale.
 # =====================================================================
-const PLANET_REF_RADIUS: float = 4000.0
-const PLANET_REF_PERIOD: float = 1800.0
-const MOON_REF_RADIUS: float = 1500.0
-const MOON_REF_PERIOD: float = 480.0
 
+@export_group("Global Celestial Controls")
+@export_range(50.0, 2400.0, 10.0) var body_unit: float = BODY_UNIT
+@export_range(0.05, 5.0, 0.05) var global_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var global_visual_scale: float = 1.0
+@export_range(0.1, 4.0, 0.05) var global_resolution_scale: float = 1.0
+@export_range(0.0, 5.0, 0.05) var global_anim_speed: float = 1.0
+@export var global_dither_enabled: bool = true
+
+@export_group("Category Controls")
+@export_subgroup("Stars")
+@export var stars_render: bool = true
+@export_range(0.05, 5.0, 0.05) var stars_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var stars_visual_scale: float = 1.0
+@export_range(0.1, 4.0, 0.05) var stars_resolution_scale: float = 1.0
+@export_range(0.0, 5.0, 0.05) var stars_anim_speed: float = 1.0
+@export var stars_z_index: int = -4
+
+@export_subgroup("Black Holes")
+@export var black_holes_render: bool = true
+@export_range(0.05, 5.0, 0.05) var black_holes_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var black_holes_visual_scale: float = 1.0
+@export_range(0.1, 4.0, 0.05) var black_holes_resolution_scale: float = 1.0
+@export_range(0.0, 5.0, 0.05) var black_holes_anim_speed: float = 1.0
+@export var black_holes_z_index: int = -5
+
+@export_subgroup("Planets")
+@export var planets_render: bool = true
+@export_range(0.05, 5.0, 0.05) var planets_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var planets_visual_scale: float = 1.0
+@export_range(0.1, 4.0, 0.05) var planets_resolution_scale: float = 1.0
+@export_range(0.0, 5.0, 0.05) var planets_anim_speed: float = 1.0
+@export var planets_z_index: int = -3
+
+@export_subgroup("Moons")
+@export var moons_render: bool = true
+@export_range(0.05, 5.0, 0.05) var moons_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var moons_visual_scale: float = 1.0
+@export_range(0.1, 4.0, 0.05) var moons_resolution_scale: float = 1.0
+@export_range(0.0, 5.0, 0.05) var moons_anim_speed: float = 1.0
+@export var moons_z_index: int = -2
+
+@export_group("Stars (Per Type)")
+@export_subgroup("Yellow Star")
+@export var yellow_star_render: bool = true
+@export_range(0.05, 5.0, 0.05) var yellow_star_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var yellow_star_visual_scale: float = 1.0
+@export_range(16.0, 4096.0, 2.0) var yellow_star_resolution_px: float = 900.0
+@export_range(0.1, 3.0, 0.05) var yellow_star_effect_scale: float = 1.0
+@export_range(0.0, 5.0, 0.05) var yellow_star_anim_speed: float = 1.0
+@export var yellow_star_dither: bool = true
+
+@export_subgroup("Red Dwarf")
+@export var red_dwarf_render: bool = true
+@export_range(0.05, 5.0, 0.05) var red_dwarf_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var red_dwarf_visual_scale: float = 1.0
+@export_range(16.0, 4096.0, 2.0) var red_dwarf_resolution_px: float = 600.0
+@export_range(0.1, 3.0, 0.05) var red_dwarf_effect_scale: float = 1.0
+@export_range(0.0, 5.0, 0.05) var red_dwarf_anim_speed: float = 1.0
+@export var red_dwarf_dither: bool = true
+
+@export_subgroup("Neutron Star")
+@export var neutron_star_render: bool = true
+@export_range(0.05, 5.0, 0.05) var neutron_star_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var neutron_star_visual_scale: float = 1.0
+@export_range(16.0, 4096.0, 2.0) var neutron_star_resolution_px: float = 450.0
+@export_range(0.1, 3.0, 0.05) var neutron_star_effect_scale: float = 1.0
+@export_range(0.0, 5.0, 0.05) var neutron_star_anim_speed: float = 1.0
+@export var neutron_star_dither: bool = true
+
+@export_group("Black Holes (Per Type)")
+@export_subgroup("Black Hole")
+@export var black_hole_render: bool = true
+@export_range(0.05, 5.0, 0.05) var black_hole_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var black_hole_visual_scale: float = 1.0
+@export_range(16.0, 4096.0, 2.0) var black_hole_resolution_px: float = 450.0
+@export_range(0.1, 3.0, 0.05) var black_hole_disk_scale: float = 1.0
+@export_range(0.0, 5.0, 0.05) var black_hole_anim_speed: float = 1.0
+@export var black_hole_dither: bool = true
+
+@export_subgroup("Supermassive Black Hole (Galactic Core)")
+@export var supermassive_black_hole_render: bool = true
+@export_range(0.05, 5.0, 0.05) var supermassive_black_hole_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var supermassive_black_hole_visual_scale: float = 1.0
+@export_range(16.0, 4096.0, 2.0) var supermassive_black_hole_resolution_px: float = 2100.0
+@export_range(0.1, 3.0, 0.05) var supermassive_black_hole_disk_scale: float = 1.0
+@export_range(0.0, 5.0, 0.05) var supermassive_black_hole_anim_speed: float = 1.0
+@export var supermassive_black_hole_dither: bool = true
+
+@export_group("Planets (Per Type)")
+@export_subgroup("Mercury-Like")
+@export var mercury_like_render: bool = true
+@export_range(0.05, 5.0, 0.05) var mercury_like_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var mercury_like_visual_scale: float = 1.0
+@export_range(16.0, 4096.0, 2.0) var mercury_like_resolution_px: float = 150.0
+@export_range(0.0, 5.0, 0.05) var mercury_like_anim_speed: float = 1.0
+@export var mercury_like_dither: bool = true
+
+@export_subgroup("Lava")
+@export var lava_render: bool = true
+@export_range(0.05, 5.0, 0.05) var lava_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var lava_visual_scale: float = 1.0
+@export_range(16.0, 4096.0, 2.0) var lava_resolution_px: float = 300.0
+@export_range(0.0, 5.0, 0.05) var lava_anim_speed: float = 1.0
+@export var lava_dither: bool = true
+
+@export_subgroup("Desert")
+@export var desert_render: bool = true
+@export_range(0.05, 5.0, 0.05) var desert_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var desert_visual_scale: float = 1.0
+@export_range(16.0, 4096.0, 2.0) var desert_resolution_px: float = 300.0
+@export_range(0.0, 5.0, 0.05) var desert_anim_speed: float = 1.0
+@export var desert_dither: bool = true
+
+@export_subgroup("Earth-Like")
+@export var earth_like_render: bool = true
+@export_range(0.05, 5.0, 0.05) var earth_like_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var earth_like_visual_scale: float = 1.0
+@export_range(16.0, 4096.0, 2.0) var earth_like_resolution_px: float = 300.0
+@export_range(0.0, 5.0, 0.05) var earth_like_anim_speed: float = 1.0
+@export var earth_like_dither: bool = true
+
+@export_subgroup("Ice")
+@export var ice_render: bool = true
+@export_range(0.05, 5.0, 0.05) var ice_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var ice_visual_scale: float = 1.0
+@export_range(16.0, 4096.0, 2.0) var ice_resolution_px: float = 300.0
+@export_range(0.0, 5.0, 0.05) var ice_anim_speed: float = 1.0
+@export var ice_dither: bool = true
+
+@export_subgroup("Gas Giant")
+@export var gas_giant_render: bool = true
+@export_range(0.05, 5.0, 0.05) var gas_giant_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var gas_giant_visual_scale: float = 1.0
+@export_range(16.0, 4096.0, 2.0) var gas_giant_resolution_px: float = 600.0
+@export_range(0.0, 5.0, 0.05) var gas_giant_anim_speed: float = 1.0
+@export var gas_giant_dither: bool = true
+
+@export_group("Moons & Structures")
+@export_subgroup("Moon")
+@export var moon_render: bool = true
+@export_range(0.05, 5.0, 0.05) var moon_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var moon_visual_scale: float = 1.0
+@export_range(16.0, 4096.0, 2.0) var moon_resolution_px: float = 150.0
+@export_range(0.0, 5.0, 0.05) var moon_anim_speed: float = 1.0
+@export var moon_dither: bool = true
+
+@export_subgroup("Jump Gate")
+@export var jump_gate_render: bool = true
+@export_range(0.05, 5.0, 0.05) var jump_gate_world_scale: float = 1.0
+@export_range(0.05, 5.0, 0.05) var jump_gate_visual_scale: float = 1.0
+
+# =====================================================================
+#  STATIC CONSTELLATION SPACING (PRESERVING ORIGINAL ORBITAL RADII)
+# =====================================================================
 const FIRST_ORBIT_GAP: float = 2200.0
 const PLANET_GAP_MIN: float = 1800.0
 const PLANET_GAP_MAX: float = 3200.0
@@ -53,11 +205,12 @@ const MOON_GAP: float = 900.0
 const MOON_STEP: float = 800.0
 
 # ---- Harmonized astronomical palette for blips / minimap ----
-const COLOR_VOID := Color("#060b13")
+const COLOR_VOID := Color("#05090f")
 const COLOR_RED_DWARF := Color("#e86343")
 const COLOR_NEUTRON_STAR := Color("#78d8ff")
 const COLOR_YELLOW_STAR := Color("#f5c754")
 const COLOR_BLACK_HOLE := Color("#e88c48")
+const COLOR_SUPERMASSIVE_BLACK_HOLE := Color("#f29c4b")
 const COLOR_JUMP_GATE := Color("#4ee8c8")
 const COLOR_EARTH_LIKE := Color("#54c788")
 const COLOR_MERCURY_LIKE := Color("#c4b68c")
@@ -67,12 +220,13 @@ const COLOR_DESERT := Color("#d89a56")
 const COLOR_ICE := Color("#88d4ee")
 const COLOR_GAS_GIANT := Color("#d98b5f")
 
-# ---- Body sizes in BODY_UNIT steps (x BODY_UNIT = world units, diameter) ----
+# ---- Base body sizes in body_unit steps (x body_unit x scale = world units, diameter) ----
 const BODY_SIZE := {
 	"yellow_star": 6,
 	"red_dwarf": 4,
 	"neutron_star": 3,
 	"black_hole": 3,
+	"supermassive_black_hole": 14,
 	"jump_gate": 5,
 	"lava": 2,
 	"mercury_like": 1,
@@ -83,11 +237,21 @@ const BODY_SIZE := {
 	"moon": 1,
 }
 
+# Max outer shader layer multiplier per body type (used for pop-free streaming bounds)
+const BODY_MAX_LAYER_SCALE := {
+	"yellow_star": 2.0,
+	"red_dwarf": 2.0,
+	"neutron_star": 2.0,
+	"black_hole": 3.0,
+	"supermassive_black_hole": 3.0,
+}
+
 const BODY_COLOR := {
 	"yellow_star": COLOR_YELLOW_STAR,
 	"red_dwarf": COLOR_RED_DWARF,
 	"neutron_star": COLOR_NEUTRON_STAR,
 	"black_hole": COLOR_BLACK_HOLE,
+	"supermassive_black_hole": COLOR_SUPERMASSIVE_BLACK_HOLE,
 	"jump_gate": COLOR_JUMP_GATE,
 	"lava": COLOR_LAVA,
 	"mercury_like": COLOR_MERCURY_LIKE,
@@ -106,6 +270,7 @@ const STAR_PROFILES := {
 }
 
 var master_seed: int = 0
+var _runtime_overrides: Dictionary = {}
 
 
 func set_universe_seed(new_seed: int) -> void:
@@ -129,7 +294,304 @@ func get_orbit_body_seed(system_seed: int, body_index: int) -> int:
 
 
 # --------------------------------------------------
-# STAR SYSTEM GENERATOR
+# CELESTIAL RENDER & SCALING CONFIG API
+# --------------------------------------------------
+
+func set_body_override(body_type: String, overrides: Dictionary) -> void:
+	if not _runtime_overrides.has(body_type):
+		_runtime_overrides[body_type] = {}
+	(_runtime_overrides[body_type] as Dictionary).merge(overrides, true)
+
+
+func clear_body_overrides(body_type: String = "") -> void:
+	if body_type == "":
+		_runtime_overrides.clear()
+	else:
+		_runtime_overrides.erase(body_type)
+
+
+func get_body_world_diameter(body_type: String) -> float:
+	var base_steps: float = float(BODY_SIZE.get(body_type, 2))
+	var cat := _get_category_controls(body_type)
+	var per := _get_type_controls(body_type)
+	var world_scale: float = (
+		maxf(global_world_scale, 0.05)
+		* maxf(float(cat["world_scale"]), 0.05)
+		* maxf(float(per["world_scale"]), 0.05)
+	)
+	return maxf(base_steps * maxf(body_unit, 10.0) * world_scale, 32.0)
+
+
+func get_body_render_config(body_type: String) -> Dictionary:
+	var cat := _get_category_controls(body_type)
+	var per := _get_type_controls(body_type)
+
+	# Resolution is strictly independent of body_unit, world_scale, and visual_scale.
+	var resolution_px: float = maxf(
+		float(per["resolution_px"])
+		* maxf(float(cat["resolution_scale"]), 0.05)
+		* maxf(global_resolution_scale, 0.05),
+		16.0
+	)
+	var visual_scale: float = (
+		maxf(global_visual_scale, 0.05)
+		* maxf(float(cat["visual_scale"]), 0.05)
+		* maxf(float(per["visual_scale"]), 0.05)
+	)
+	var anim_speed: float = (
+		maxf(global_anim_speed, 0.0)
+		* maxf(float(cat["anim_speed"]), 0.0)
+		* maxf(float(per["anim_speed"]), 0.0)
+	)
+
+	var cfg := {
+		"render_enabled": bool(cat["render"]) and bool(per["render"]),
+		"resolution_px": resolution_px,
+		"visual_scale": visual_scale,
+		"anim_speed": anim_speed,
+		"dither_enabled": global_dither_enabled and bool(per["dither"]),
+		"effect_layer_scale": maxf(float(per["effect_layer_scale"]), 0.1),
+		"z_index": int(cat["z_index"]),
+	}
+
+	if _runtime_overrides.has(body_type):
+		cfg.merge(_runtime_overrides[body_type], true)
+
+	return cfg
+
+
+func get_body_visual_extent_radius(body_type: String) -> float:
+	var cfg := get_body_render_config(body_type)
+	var base_r: float = get_body_world_diameter(body_type) * 0.5
+	var vis_scale: float = maxf(float(cfg["visual_scale"]), 0.05)
+	var max_layer: float = float(BODY_MAX_LAYER_SCALE.get(body_type, 1.0))
+	if max_layer > 1.0:
+		max_layer *= maxf(float(cfg["effect_layer_scale"]), 0.1)
+	return base_r * vis_scale * maxf(1.0, max_layer)
+
+
+func get_settings_fingerprint() -> int:
+	return hash([
+		body_unit, global_world_scale, global_visual_scale, global_resolution_scale, global_anim_speed, global_dither_enabled,
+		stars_render, stars_world_scale, stars_visual_scale, stars_resolution_scale, stars_anim_speed, stars_z_index,
+		black_holes_render, black_holes_world_scale, black_holes_visual_scale, black_holes_resolution_scale, black_holes_anim_speed, black_holes_z_index,
+		planets_render, planets_world_scale, planets_visual_scale, planets_resolution_scale, planets_anim_speed, planets_z_index,
+		moons_render, moons_world_scale, moons_visual_scale, moons_resolution_scale, moons_anim_speed, moons_z_index,
+		yellow_star_render, yellow_star_world_scale, yellow_star_visual_scale, yellow_star_resolution_px, yellow_star_effect_scale, yellow_star_anim_speed, yellow_star_dither,
+		red_dwarf_render, red_dwarf_world_scale, red_dwarf_visual_scale, red_dwarf_resolution_px, red_dwarf_effect_scale, red_dwarf_anim_speed, red_dwarf_dither,
+		neutron_star_render, neutron_star_world_scale, neutron_star_visual_scale, neutron_star_resolution_px, neutron_star_effect_scale, neutron_star_anim_speed, neutron_star_dither,
+		black_hole_render, black_hole_world_scale, black_hole_visual_scale, black_hole_resolution_px, black_hole_disk_scale, black_hole_anim_speed, black_hole_dither,
+		supermassive_black_hole_render, supermassive_black_hole_world_scale, supermassive_black_hole_visual_scale, supermassive_black_hole_resolution_px, supermassive_black_hole_disk_scale, supermassive_black_hole_anim_speed, supermassive_black_hole_dither,
+		mercury_like_render, mercury_like_world_scale, mercury_like_visual_scale, mercury_like_resolution_px, mercury_like_anim_speed, mercury_like_dither,
+		lava_render, lava_world_scale, lava_visual_scale, lava_resolution_px, lava_anim_speed, lava_dither,
+		desert_render, desert_world_scale, desert_visual_scale, desert_resolution_px, desert_anim_speed, desert_dither,
+		earth_like_render, earth_like_world_scale, earth_like_visual_scale, earth_like_resolution_px, earth_like_anim_speed, earth_like_dither,
+		ice_render, ice_world_scale, ice_visual_scale, ice_resolution_px, ice_anim_speed, ice_dither,
+		gas_giant_render, gas_giant_world_scale, gas_giant_visual_scale, gas_giant_resolution_px, gas_giant_anim_speed, gas_giant_dither,
+		moon_render, moon_world_scale, moon_visual_scale, moon_resolution_px, moon_anim_speed, moon_dither,
+		jump_gate_render, jump_gate_world_scale, jump_gate_visual_scale,
+		_runtime_overrides,
+	])
+
+
+func _get_category_controls(body_type: String) -> Dictionary:
+	match body_type:
+		"yellow_star", "red_dwarf", "neutron_star":
+			return {
+				"render": stars_render,
+				"world_scale": stars_world_scale,
+				"visual_scale": stars_visual_scale,
+				"resolution_scale": stars_resolution_scale,
+				"anim_speed": stars_anim_speed,
+				"z_index": stars_z_index,
+			}
+		"black_hole", "supermassive_black_hole":
+			return {
+				"render": black_holes_render,
+				"world_scale": black_holes_world_scale,
+				"visual_scale": black_holes_visual_scale,
+				"resolution_scale": black_holes_resolution_scale,
+				"anim_speed": black_holes_anim_speed,
+				"z_index": black_holes_z_index,
+			}
+		"moon":
+			return {
+				"render": moons_render,
+				"world_scale": moons_world_scale,
+				"visual_scale": moons_visual_scale,
+				"resolution_scale": moons_resolution_scale,
+				"anim_speed": moons_anim_speed,
+				"z_index": moons_z_index,
+			}
+		"jump_gate":
+			return {
+				"render": true,
+				"world_scale": 1.0,
+				"visual_scale": 1.0,
+				"resolution_scale": 1.0,
+				"anim_speed": 1.0,
+				"z_index": -6,
+			}
+		_:
+			return {
+				"render": planets_render,
+				"world_scale": planets_world_scale,
+				"visual_scale": planets_visual_scale,
+				"resolution_scale": planets_resolution_scale,
+				"anim_speed": planets_anim_speed,
+				"z_index": planets_z_index,
+			}
+
+
+func _get_type_controls(body_type: String) -> Dictionary:
+	match body_type:
+		"yellow_star":
+			return {
+				"render": yellow_star_render,
+				"world_scale": yellow_star_world_scale,
+				"visual_scale": yellow_star_visual_scale,
+				"resolution_px": yellow_star_resolution_px,
+				"effect_layer_scale": yellow_star_effect_scale,
+				"anim_speed": yellow_star_anim_speed,
+				"dither": yellow_star_dither,
+			}
+		"red_dwarf":
+			return {
+				"render": red_dwarf_render,
+				"world_scale": red_dwarf_world_scale,
+				"visual_scale": red_dwarf_visual_scale,
+				"resolution_px": red_dwarf_resolution_px,
+				"effect_layer_scale": red_dwarf_effect_scale,
+				"anim_speed": red_dwarf_anim_speed,
+				"dither": red_dwarf_dither,
+			}
+		"neutron_star":
+			return {
+				"render": neutron_star_render,
+				"world_scale": neutron_star_world_scale,
+				"visual_scale": neutron_star_visual_scale,
+				"resolution_px": neutron_star_resolution_px,
+				"effect_layer_scale": neutron_star_effect_scale,
+				"anim_speed": neutron_star_anim_speed,
+				"dither": neutron_star_dither,
+			}
+		"black_hole":
+			return {
+				"render": black_hole_render,
+				"world_scale": black_hole_world_scale,
+				"visual_scale": black_hole_visual_scale,
+				"resolution_px": black_hole_resolution_px,
+				"effect_layer_scale": black_hole_disk_scale,
+				"anim_speed": black_hole_anim_speed,
+				"dither": black_hole_dither,
+			}
+		"supermassive_black_hole":
+			return {
+				"render": supermassive_black_hole_render,
+				"world_scale": supermassive_black_hole_world_scale,
+				"visual_scale": supermassive_black_hole_visual_scale,
+				"resolution_px": supermassive_black_hole_resolution_px,
+				"effect_layer_scale": supermassive_black_hole_disk_scale,
+				"anim_speed": supermassive_black_hole_anim_speed,
+				"dither": supermassive_black_hole_dither,
+			}
+		"mercury_like":
+			return {
+				"render": mercury_like_render,
+				"world_scale": mercury_like_world_scale,
+				"visual_scale": mercury_like_visual_scale,
+				"resolution_px": mercury_like_resolution_px,
+				"effect_layer_scale": 1.0,
+				"anim_speed": mercury_like_anim_speed,
+				"dither": mercury_like_dither,
+			}
+		"lava":
+			return {
+				"render": lava_render,
+				"world_scale": lava_world_scale,
+				"visual_scale": lava_visual_scale,
+				"resolution_px": lava_resolution_px,
+				"effect_layer_scale": 1.0,
+				"anim_speed": lava_anim_speed,
+				"dither": lava_dither,
+			}
+		"desert":
+			return {
+				"render": desert_render,
+				"world_scale": desert_world_scale,
+				"visual_scale": desert_visual_scale,
+				"resolution_px": desert_resolution_px,
+				"effect_layer_scale": 1.0,
+				"anim_speed": desert_anim_speed,
+				"dither": desert_dither,
+			}
+		"earth_like":
+			return {
+				"render": earth_like_render,
+				"world_scale": earth_like_world_scale,
+				"visual_scale": earth_like_visual_scale,
+				"resolution_px": earth_like_resolution_px,
+				"effect_layer_scale": 1.0,
+				"anim_speed": earth_like_anim_speed,
+				"dither": earth_like_dither,
+			}
+		"ice":
+			return {
+				"render": ice_render,
+				"world_scale": ice_world_scale,
+				"visual_scale": ice_visual_scale,
+				"resolution_px": ice_resolution_px,
+				"effect_layer_scale": 1.0,
+				"anim_speed": ice_anim_speed,
+				"dither": ice_dither,
+			}
+		"gas_giant":
+			return {
+				"render": gas_giant_render,
+				"world_scale": gas_giant_world_scale,
+				"visual_scale": gas_giant_visual_scale,
+				"resolution_px": gas_giant_resolution_px,
+				"effect_layer_scale": 1.0,
+				"anim_speed": gas_giant_anim_speed,
+				"dither": gas_giant_dither,
+			}
+		"moon":
+			return {
+				"render": moon_render,
+				"world_scale": moon_world_scale,
+				"visual_scale": moon_visual_scale,
+				"resolution_px": moon_resolution_px,
+				"effect_layer_scale": 1.0,
+				"anim_speed": moon_anim_speed,
+				"dither": moon_dither,
+			}
+		"jump_gate":
+			return {
+				"render": jump_gate_render,
+				"world_scale": jump_gate_world_scale,
+				"visual_scale": jump_gate_visual_scale,
+				"resolution_px": 256.0,
+				"effect_layer_scale": 1.0,
+				"anim_speed": 1.0,
+				"dither": false,
+			}
+		_:
+			return {
+				"render": true,
+				"world_scale": 1.0,
+				"visual_scale": 1.0,
+				"resolution_px": 300.0,
+				"effect_layer_scale": 1.0,
+				"anim_speed": 1.0,
+				"dither": true,
+			}
+
+
+# --------------------------------------------------
+# STATIC CONSTELLATION STAR SYSTEM GENERATOR
+# Every planetary body has strictly 1 or 2 constellation
+# connections (never 0, never > 2), positioned at its
+# original orbital radius with zero orbital movement.
 # --------------------------------------------------
 
 func generate_system_data(system_seed: int, system_type: String = "yellow_star_system") -> Dictionary:
@@ -137,47 +599,54 @@ func generate_system_data(system_seed: int, system_type: String = "yellow_star_s
 	rng.seed = system_seed
 
 	var bodies: Array[Dictionary] = []
+	var constellation_edges: Array[Vector2i] = []
 
 	match system_type:
 		"black_hole_system":
-			_build_black_hole_system(rng, bodies, system_seed)
+			_build_black_hole_system(rng, bodies, constellation_edges, system_seed)
 		"jump_gate":
-			_add_body(bodies, "jump_gate", system_seed, -1)
+			_add_body(bodies, "jump_gate", system_seed, -1, Vector2.ZERO)
 		"red_dwarf_system":
-			_build_planetary_system(rng, bodies, system_seed, "red_dwarf")
+			_build_planetary_system(rng, bodies, constellation_edges, system_seed, "red_dwarf")
 		"neutron_star_system":
-			_build_planetary_system(rng, bodies, system_seed, "neutron_star")
+			_build_planetary_system(rng, bodies, constellation_edges, system_seed, "neutron_star")
 		_:
-			_build_planetary_system(rng, bodies, system_seed, "yellow_star")
+			_build_planetary_system(rng, bodies, constellation_edges, system_seed, "yellow_star")
 
 	return {
 		"bodies": bodies,
+		"constellation_edges": constellation_edges,
 		"system_type": system_type,
 		"radius": SYSTEM_RADIUS,
 	}
 
 
-func get_body_positions(bodies: Array, t: float) -> PackedVector2Array:
+# Static positions: planets no longer orbit (t is ignored for compatibility).
+func get_body_positions(bodies: Array, _t: float = 0.0) -> PackedVector2Array:
 	var out := PackedVector2Array()
 	out.resize(bodies.size())
 	for i in range(bodies.size()):
 		var b: Dictionary = bodies[i]
-		var parent: int = b["parent"]
+		if b.has("pos"):
+			out[i] = b["pos"]
+			continue
+		var parent: int = int(b["parent"])
 		if parent < 0:
 			out[i] = Vector2.ZERO
-			continue
-		var angle: float = float(b["orbit_phase"]) + float(b["orbit_speed"]) * t
-		out[i] = out[parent] + Vector2(cos(angle), sin(angle)) * float(b["orbit_radius"])
+		else:
+			var angle: float = float(b["orbit_phase"])
+			out[i] = out[parent] + Vector2(cos(angle), sin(angle)) * float(b["orbit_radius"])
 	return out
 
 
 func _build_planetary_system(
 	rng: RandomNumberGenerator,
 	bodies: Array[Dictionary],
+	constellation_edges: Array[Vector2i],
 	system_seed: int,
 	star_type: String
 ) -> void:
-	var star_index := _add_body(bodies, star_type, system_seed, -1)
+	var star_index := _add_body(bodies, star_type, system_seed, -1, Vector2.ZERO)
 	var profile: Dictionary = STAR_PROFILES.get(star_type, STAR_PROFILES["yellow_star"])
 	var star_radius := _body_diameter(star_type) * 0.5
 	var moon_radius := _body_diameter("moon") * 0.5
@@ -189,9 +658,11 @@ func _build_planetary_system(
 	var planet_count := rng.randi_range(5, 9)
 	var outer_edge := star_radius + FIRST_ORBIT_GAP
 
+	# 1. Plan radial orbital slots first (preserves original star system scale & orbital distances)
+	var planned_planets: Array[Dictionary] = []
 	for i in range(planet_count):
 		var gap := rng.randf_range(PLANET_GAP_MIN, PLANET_GAP_MAX)
-		var probe_radius := outer_edge + gap + BODY_UNIT * 0.5
+		var probe_radius := outer_edge + gap + body_unit * 0.5
 		var p_type := _pick_planet_type(
 			rng, probe_radius / SYSTEM_RADIUS, profile, life_left, star_type
 		)
@@ -220,19 +691,86 @@ func _build_planetary_system(
 		if p_type == "earth_like":
 			life_left -= 1
 
+		planned_planets.append({
+			"type": p_type,
+			"orbit_radius": orbit_radius,
+			"moon_orbits": moon_orbits,
+		})
+
+	if planned_planets.is_empty():
+		return
+
+	# 2. Arrange planned planets into a clean 1-arm or 2-arm constellation radiating from the star.
+	#    Every planetary body along an arm connects only to its predecessor and (if not a tip)
+	#    its successor -> strictly 1 or 2 connections per body, zero line crossings.
+	var use_two_arms: bool = planned_planets.size() >= 4 and rng.randf() < 0.65
+	var base_angle: float = rng.randf() * TAU
+
+	var arm_count: int = 2 if use_two_arms else 1
+	var arm_prev_idx: Array[int] = []
+	var arm_angles: Array[float] = []
+	var arm_anchor_angles: Array[float] = []
+	var arm_dirs: Array[float] = []
+
+	for a in range(arm_count):
+		var anchor: float = base_angle + (PI * float(a))
+		arm_prev_idx.append(star_index)
+		arm_anchor_angles.append(anchor)
+		arm_angles.append(anchor + rng.randf_range(-0.28, 0.28))
+		arm_dirs.append(1.0 if rng.randf() < 0.5 else -1.0)
+
+	for i in range(planned_planets.size()):
+		var spec: Dictionary = planned_planets[i]
+		var arm: int = (i % 2) if use_two_arms else 0
+
+		var angle: float = arm_angles[arm]
+		if arm_prev_idx[arm] != star_index:
+			# Gentle zig-zag / sweeping constellation hop at the planet's orbital radius
+			var step: float = rng.randf_range(0.36, 0.72) if use_two_arms else rng.randf_range(0.45, 0.92)
+			if rng.randf() < 0.42:
+				arm_dirs[arm] = -arm_dirs[arm]
+			var candidate: float = angle + arm_dirs[arm] * step
+
+			# Keep two-arm constellations in opposite hemispheres so arms never cross
+			if use_two_arms:
+				var rel: float = wrapf(candidate - arm_anchor_angles[arm], -PI, PI)
+				if absf(rel) > 1.18:
+					arm_dirs[arm] = -arm_dirs[arm]
+					candidate = angle + arm_dirs[arm] * step
+			angle = candidate
+			arm_angles[arm] = angle
+
+		var orbit_radius: float = float(spec["orbit_radius"])
+		var p_pos := Vector2(cos(angle), sin(angle)) * orbit_radius
+
 		var planet_index := _add_body(
-			bodies, p_type, system_seed, star_index,
+			bodies,
+			str(spec["type"]),
+			system_seed,
+			star_index,
+			p_pos,
 			orbit_radius,
-			rng.randf() * TAU,
-			_orbit_speed(orbit_radius, PLANET_REF_RADIUS, PLANET_REF_PERIOD, rng.randf_range(0.9, 1.1))
+			angle
 		)
 
-		for m in range(moon_count):
+		_add_constellation_edge(bodies, constellation_edges, arm_prev_idx[arm], planet_index)
+		arm_prev_idx[arm] = planet_index
+
+		# Spawn static moons offset roughly perpendicular to the radial direction
+		var moon_orbits: Array = spec["moon_orbits"]
+		var moon_base: float = angle + PI * 0.5 + rng.randf_range(-0.35, 0.35)
+		for m in range(moon_orbits.size()):
+			var m_rad: float = float(moon_orbits[m])
+			var m_ang: float = moon_base + float(m) * (TAU / float(maxi(moon_orbits.size(), 1))) + rng.randf_range(-0.22, 0.22)
+			var m_pos: Vector2 = p_pos + Vector2(cos(m_ang), sin(m_ang)) * m_rad
 			_add_body(
-				bodies, "moon", system_seed, planet_index,
-				moon_orbits[m],
-				rng.randf() * TAU,
-				_orbit_speed(moon_orbits[m], MOON_REF_RADIUS, MOON_REF_PERIOD, rng.randf_range(0.9, 1.1))
+				bodies,
+				"moon",
+				system_seed,
+				planet_index,
+				m_pos,
+				m_rad,
+				m_ang
 			)
 
 
@@ -268,32 +806,61 @@ func _pick_planet_type(
 func _build_black_hole_system(
 	rng: RandomNumberGenerator,
 	bodies: Array[Dictionary],
+	constellation_edges: Array[Vector2i],
 	system_seed: int
 ) -> void:
-	var hole_index := _add_body(bodies, "black_hole", system_seed, -1)
+	var hole_index := _add_body(bodies, "black_hole", system_seed, -1, Vector2.ZERO)
 	var doomed_pool := ["red_dwarf", "yellow_star", "neutron_star"]
 	var doomed_count := rng.randi_range(0, 2)
-	var radius := 5000.0
+	var radius := maxf(5000.0, _body_diameter("black_hole") * 0.5 + FIRST_ORBIT_GAP)
+	var base_angle := rng.randf() * TAU
 
 	for i in range(doomed_count):
 		radius += rng.randf_range(5000.0, 9000.0)
 		var s_type: String = doomed_pool[rng.randi_range(0, doomed_pool.size() - 1)]
-		_add_body(
-			bodies, s_type, system_seed, hole_index,
+		var angle := base_angle + float(i) * PI + rng.randf_range(-0.45, 0.45)
+		var pos := Vector2(cos(angle), sin(angle)) * radius
+		var doomed_idx := _add_body(
+			bodies,
+			s_type,
+			system_seed,
+			hole_index,
+			pos,
 			radius,
-			rng.randf() * TAU,
-			_orbit_speed(radius, PLANET_REF_RADIUS, PLANET_REF_PERIOD, 1.0),
+			angle,
 			{"doomed": true}
 		)
+		_add_constellation_edge(bodies, constellation_edges, hole_index, doomed_idx)
+
+
+func _add_constellation_edge(
+	bodies: Array[Dictionary],
+	constellation_edges: Array[Vector2i],
+	a: int,
+	b: int
+) -> void:
+	if a == b or a < 0 or b < 0 or a >= bodies.size() or b >= bodies.size():
+		return
+	var conns_a: PackedInt32Array = bodies[a]["connections"]
+	var conns_b: PackedInt32Array = bodies[b]["connections"]
+	if conns_a.size() >= 2 or conns_b.size() >= 2:
+		return
+	if b in conns_a:
+		return
+	conns_a.append(b)
+	conns_b.append(a)
+	bodies[a]["connections"] = conns_a
+	bodies[b]["connections"] = conns_b
+	constellation_edges.append(Vector2i(a, b))
 
 
 func _body_diameter(body_type: String) -> float:
-	return float(BODY_SIZE[body_type]) * BODY_UNIT
+	return get_body_world_diameter(body_type)
 
 
 func _body_class(body_type: String) -> String:
 	match body_type:
-		"yellow_star", "red_dwarf", "neutron_star", "black_hole":
+		"yellow_star", "red_dwarf", "neutron_star", "black_hole", "supermassive_black_hole":
 			return "star"
 		"jump_gate":
 			return "gate"
@@ -302,19 +869,14 @@ func _body_class(body_type: String) -> String:
 	return "planet"
 
 
-func _orbit_speed(radius: float, ref_radius: float, ref_period: float, jitter: float) -> float:
-	var period := ref_period * pow(radius / ref_radius, 1.5) * jitter
-	return TAU / period
-
-
 func _add_body(
 	bodies: Array[Dictionary],
 	body_type: String,
 	system_seed: int,
 	parent: int,
+	local_pos: Vector2,
 	orbit_radius: float = 0.0,
 	orbit_phase: float = 0.0,
-	orbit_speed: float = 0.0,
 	extra: Dictionary = {}
 ) -> int:
 	var index := bodies.size()
@@ -325,9 +887,12 @@ func _add_body(
 		"parent": parent,
 		"seed": get_orbit_body_seed(system_seed, index),
 		"size_px": _body_diameter(body_type),
+		"render_config": get_body_render_config(body_type),
+		"pos": local_pos,
 		"orbit_radius": orbit_radius,
 		"orbit_phase": orbit_phase,
-		"orbit_speed": orbit_speed,
+		"orbit_speed": 0.0,
+		"connections": PackedInt32Array(),
 	}
 	body.merge(extra)
 	bodies.append(body)
@@ -335,7 +900,8 @@ func _add_body(
 
 
 # --------------------------------------------------
-# CONVEX POLYGON MESH GALAXY GENERATOR (STRICTLY 5-7 VERTICES)
+# MINIMALIST PIXEL-ART GALAXY GENERATOR
+# Clean 5-7 vertex convex faceted cells + sparse MST hyperlanes
 # --------------------------------------------------
 
 func generate_galaxy_data(
@@ -363,13 +929,13 @@ func generate_galaxy_data(
 	var sites: PackedVector2Array = _sample_galaxy_sites(rng, resolved_structure, system_count)
 	var active_count := sites.size()
 
-	# 2. Surround outer arm edges with ghost clipping sites so Voronoi cells stay compact & organic
+	# 2. Surround outer arm edges with ghost clipping sites so Voronoi cells stay compact
 	var ghosts := _build_ghost_boundary_sites(rng, sites)
 	var all_clip_sites := PackedVector2Array()
 	all_clip_sites.append_array(sites)
 	all_clip_sites.append_array(ghosts)
 
-	# 3. Compute clipped convex Voronoi polygons + neighbor adjacency graph
+	# 3. Compute clipped convex 5-7 vertex Voronoi polygons + neighbor adjacency graph
 	var raw_polys: Array[PackedVector2Array] = []
 	var neighbors_list: Array[PackedInt32Array] = []
 	raw_polys.resize(active_count)
@@ -387,7 +953,6 @@ func generate_galaxy_data(
 			Vector2(s.x - box_half, s.y + box_half),
 		])
 
-		# Sort nearby clipping sites by distance so nearest neighbors clip first
 		var nearby: Array[Dictionary] = []
 		for j in range(all_clip_sites.size()):
 			if j == i:
@@ -410,17 +975,14 @@ func generate_galaxy_data(
 			if poly.size() < 3:
 				break
 
-		# Guarantee strictly 5-7 vertices and strictly convex geometry
 		poly = _enforce_5_to_7_convex(poly, s, SECTOR_MIN_SEP * 0.45)
 		raw_polys[i] = poly
 		neighbors_list[i] = nbs
 
-	# 4. Curve every polygon's vertices (subtle channel inset + Quadratic Bezier filleting)
-	#    and spawn each star system safely inside its curved convex cell.
+	# 4. Build crisp angular pixel-ready sector facets (no blurry Bezier curves)
 	var sectors: Array[Dictionary] = []
 	var systems: Array[Dictionary] = []
 
-	# Pick the furthest outer sector for the Jump Gate
 	var gate_idx := -1
 	var max_dist_sq := -1.0
 	for i in range(1, active_count):
@@ -431,16 +993,15 @@ func generate_galaxy_data(
 
 	var min_pt := Vector2(INF, INF)
 	var max_pt := Vector2(-INF, -INF)
-
 	var core_record: Dictionary = {}
 
 	for i in range(active_count):
 		var raw_poly: PackedVector2Array = raw_polys[i]
 		var centroid := _polygon_centroid(raw_poly)
-		var inset_poly := _inset_polygon(raw_poly, centroid, 0.945)
-		var curved_poly := _curve_polygon_vertices(inset_poly, 0.25, 4)
+		# Crisp inset faceted polygon for clean pixel-art borders
+		var faceted_poly := _inset_polygon(raw_poly, centroid, 0.94)
 
-		for v in curved_poly:
+		for v in faceted_poly:
 			min_pt = min_pt.min(v)
 			max_pt = max_pt.max(v)
 
@@ -448,8 +1009,7 @@ func generate_galaxy_data(
 		var inscribed_r := _inscribed_radius(raw_poly, centroid)
 		var star_world_pos := Vector2.ZERO
 		if not is_core:
-			# Place star safely inside the polygon's interior while preserving >= 2 * SYSTEM_RADIUS spacing
-			var jitter_r := minf(inscribed_r * 0.22, SECTOR_MIN_SEP * 0.08)
+			var jitter_r := minf(inscribed_r * 0.20, SECTOR_MIN_SEP * 0.08)
 			var jitter_a := rng.randf() * TAU
 			star_world_pos = centroid + Vector2(cos(jitter_a), sin(jitter_a)) * rng.randf_range(0.0, jitter_r)
 
@@ -459,7 +1019,7 @@ func generate_galaxy_data(
 
 		if is_core:
 			sys_type = "black_hole_system"
-			star_type = "black_hole"
+			star_type = "supermassive_black_hole"
 		elif i == gate_idx:
 			sys_type = "jump_gate"
 			star_type = "jump_gate"
@@ -494,7 +1054,8 @@ func generate_galaxy_data(
 			"world_pos": star_world_pos,
 			"centroid": centroid,
 			"raw_polygon": raw_poly,
-			"curved_polygon": curved_poly,
+			"sector_polygon": faceted_poly,
+			"curved_polygon": faceted_poly, # Compatibility alias
 			"vertex_count": raw_poly.size(),
 			"neighbors": neighbors_list[i],
 			"size_px": _body_diameter(star_type),
@@ -503,15 +1064,21 @@ func generate_galaxy_data(
 
 		if is_core:
 			core_record = {
-				"type": "black_hole",
+				"index": 0,
+				"type": "supermassive_black_hole",
+				"class": "star",
 				"world_pos": Vector2.ZERO,
-				"size_px": 14.0 * BODY_UNIT,
+				"size_px": _body_diameter("supermassive_black_hole"),
+				"render_config": get_body_render_config("supermassive_black_hole"),
 				"seed": star_seed,
 				"system_seed": sys_seed,
 				"sector_id": 0,
 			}
 		else:
 			systems.append(sector)
+
+	# 5. Build clean minimalist hyperlane backbone (Prim MST + sparse short loops)
+	var hyperlanes: Array[Vector2i] = _build_minimal_hyperlanes(sectors, rng)
 
 	var bounds := Rect2(min_pt, max_pt - min_pt).grow(SECTOR_MIN_SEP * 0.4)
 
@@ -522,9 +1089,66 @@ func generate_galaxy_data(
 		"structure_name": STRUCTURE_NAMES.get(resolved_structure, "SPIRAL"),
 		"sectors": sectors,
 		"systems": systems,
+		"hyperlanes": hyperlanes,
 		"core": core_record,
 		"bounds": bounds,
 	}
+
+
+func _build_minimal_hyperlanes(sectors: Array[Dictionary], rng: RandomNumberGenerator) -> Array[Vector2i]:
+	var n := sectors.size()
+	var edges: Array[Vector2i] = []
+	if n < 2:
+		return edges
+
+	var in_tree := PackedByteArray()
+	in_tree.resize(n)
+	in_tree[0] = 1
+
+	var edge_set: Dictionary = {}
+
+	# Prim's Minimum Spanning Tree across star positions for a clean connected star-chart backbone
+	for _step in range(n - 1):
+		var best_u := -1
+		var best_v := -1
+		var best_d_sq := INF
+
+		for u in range(n):
+			if in_tree[u] == 0:
+				continue
+			var pu: Vector2 = sectors[u]["world_pos"]
+			for v in range(n):
+				if in_tree[v] == 1:
+					continue
+				var d_sq := pu.distance_squared_to(sectors[v]["world_pos"])
+				if d_sq < best_d_sq:
+					best_d_sq = d_sq
+					best_u = u
+					best_v = v
+
+		if best_u < 0 or best_v < 0:
+			break
+		in_tree[best_v] = 1
+		var key := Vector2i(mini(best_u, best_v), maxi(best_u, best_v))
+		edge_set[key] = true
+		edges.append(key)
+
+	# Add a few short neighbor loops (~12% of Voronoi edges) so routes feel organic, not purely tree-like
+	var max_loop_sq := (SECTOR_MIN_SEP * 1.45) * (SECTOR_MIN_SEP * 1.45)
+	for u in range(n):
+		var pu: Vector2 = sectors[u]["world_pos"]
+		var nbs: PackedInt32Array = sectors[u]["neighbors"]
+		for v in nbs:
+			if v <= u:
+				continue
+			var key := Vector2i(u, v)
+			if edge_set.has(key):
+				continue
+			if pu.distance_squared_to(sectors[v]["world_pos"]) <= max_loop_sq and rng.randf() < 0.14:
+				edge_set[key] = true
+				edges.append(key)
+
+	return edges
 
 
 # --------------------------------------------------
@@ -540,7 +1164,6 @@ func _sample_galaxy_sites(
 	var max_r := SECTOR_MIN_SEP * 5.6
 	var global_rot := rng.randf() * TAU
 
-	# Ring of 5-6 inner sectors around the galactic core
 	var core_n := 6 if structure in [
 		GalaxyStructure.SPIRAL_THREE_ARMED,
 		GalaxyStructure.TWIN_ARMED,
@@ -647,7 +1270,7 @@ func _build_ghost_boundary_sites(rng: RandomNumberGenerator, sites: PackedVector
 
 
 # --------------------------------------------------
-# CONVEX POLYGON CLIPPING, 5-7 ENFORCEMENT & CURVING
+# CONVEX POLYGON CLIPPING & 5-7 VERTEX ENFORCEMENT
 # --------------------------------------------------
 
 func _clip_polygon_halfplane(poly: PackedVector2Array, origin: Vector2, normal: Vector2) -> Dictionary:
@@ -678,7 +1301,6 @@ func _clip_polygon_halfplane(poly: PackedVector2Array, origin: Vector2, normal: 
 			out.append(a.lerp(b, t))
 			out.append(b)
 
-	# Remove near-duplicate vertices
 	var cleaned := PackedVector2Array()
 	for p in out:
 		if cleaned.is_empty() or cleaned[-1].distance_squared_to(p) > 4.0:
@@ -699,11 +1321,9 @@ func _enforce_5_to_7_convex(poly: PackedVector2Array, fallback_center: Vector2, 
 			var a := TAU * float(k) / 6.0
 			pts.append(fallback_center + Vector2(cos(a), sin(a)) * fallback_r)
 
-	# Ensure consistent CCW winding
 	if _signed_area_array(pts) < 0.0:
 		pts.reverse()
 
-	# Prune collinear or near-zero-turn vertices first
 	var i := 0
 	while i < pts.size() and pts.size() > 5:
 		var n := pts.size()
@@ -716,7 +1336,6 @@ func _enforce_5_to_7_convex(poly: PackedVector2Array, fallback_center: Vector2, 
 		else:
 			i += 1
 
-	# If > 7 vertices, remove the vertex contributing the smallest triangle area (strictly preserves convexity!)
 	while pts.size() > 7:
 		var best_i := 0
 		var best_area := INF
@@ -731,7 +1350,6 @@ func _enforce_5_to_7_convex(poly: PackedVector2Array, fallback_center: Vector2, 
 				best_i = idx
 		pts.remove_at(best_i)
 
-	# If < 5 vertices, bevel the widest corner slightly inward -> adds +1 vertex while guaranteeing convexity!
 	while pts.size() < 5:
 		var n := pts.size()
 		var best_i := 0
@@ -761,32 +1379,6 @@ func _inset_polygon(poly: PackedVector2Array, centroid: Vector2, factor: float) 
 	for i in range(poly.size()):
 		out[i] = centroid.lerp(poly[i], factor)
 	return out
-
-
-func _curve_polygon_vertices(poly: PackedVector2Array, round_ratio: float = 0.25, steps: int = 4) -> PackedVector2Array:
-	var n := poly.size()
-	if n < 3:
-		return poly
-
-	var r := clampf(round_ratio, 0.05, 0.45)
-	var curved := PackedVector2Array()
-
-	for i in range(n):
-		var prev := poly[(i - 1 + n) % n]
-		var curr := poly[i]
-		var next := poly[(i + 1) % n]
-
-		var p0 := curr.lerp(prev, r)
-		var p2 := curr.lerp(next, r)
-
-		for s in range(steps + 1):
-			var t := float(s) / float(steps)
-			var u := 1.0 - t
-			# Quadratic Bezier: (1-t)^2 * p0 + 2(1-t)t * curr + t^2 * p2
-			var q := (u * u) * p0 + (2.0 * u * t) * curr + (t * t) * p2
-			curved.append(q)
-
-	return curved
 
 
 func _signed_area_array(pts: Array[Vector2]) -> float:

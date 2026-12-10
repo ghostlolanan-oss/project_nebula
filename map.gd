@@ -1,4 +1,4 @@
-extends RigidBody2D
+extends TextureRect
 class_name ProceduralAsteroid
 
 ## Assign one shared ShaderMaterial per asteroid class on the child Polygon2D.
