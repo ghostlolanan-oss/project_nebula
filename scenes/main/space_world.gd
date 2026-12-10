@@ -45,6 +45,15 @@ var _cam: Camera2D
 var _zoom_levels: Array[float] = []
 var _zoom_index: int = 0
 
+@export_group("Star Lighting")
+@export var star_light_base_energy: float = 1.65
+@export var star_light_close_boost: float = 0.75
+@export var star_light_height: float = 160.0
+
+var _star_light: PointLight2D
+var _active_star_pos: Vector2 = Vector2.ZERO
+var _active_star_type: String = "yellow_star_system"
+
 # system_seed -> generated system data. Pure function of the seed, so keeping it
 # is just a cache: bodies keep their identity/appearance no matter how often they
 # are streamed in and out.
@@ -68,6 +77,7 @@ func _ready() -> void:
 
 	player_ship.global_position = _find_start_position()
 	_setup_camera_zoom()
+	_setup_star_light()
 
 	_update_streaming()
 	spawn_test_asteroid_field()
@@ -90,6 +100,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	universe_time += delta * orbit_time_scale
 	_update_live_orbits(false)
+	_update_star_light()
 
 	streaming_timer += delta
 	if streaming_timer >= streaming_interval:
@@ -491,9 +502,81 @@ func spawn_test_asteroid_field() -> void:
 		world_container.add_child(asteroid)
 
 		asteroid.global_position = player_ship.global_position + offset
-		asteroid.update_star_light(Vector2.ZERO) # Replace Vector2.ZERO with your star's global_position if present
+		asteroid.update_star_light(_active_star_pos)
 
 		var drift := Vector2.RIGHT.rotated(rng.randf_range(0.0, TAU))
 		asteroid.linear_velocity = drift * rng.randf_range(10.0, 45.0)
 
 	print("Spawned ", asteroid_count, " test asteroids")
+
+# --------------------------------------------------
+# STAR LIGHTING (LAYER 2 NORMAL-MAPPED SHIPS)
+# --------------------------------------------------
+
+func _setup_star_light() -> void:
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.65, 1.0])
+	grad.colors = PackedColorArray([Color.WHITE, Color.WHITE, Color(0.0, 0.0, 0.0, 0.0)])
+
+	var tex := GradientTexture2D.new()
+	tex.gradient = grad
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(1.0, 0.5)
+	tex.width = 256
+	tex.height = 256
+
+	_star_light = PointLight2D.new()
+	_star_light.name = "StarLight"
+	_star_light.texture = tex
+	_star_light.texture_scale = 8.0 # 2048px span -> uniform plateau over player & nearby ships
+	_star_light.height = star_light_height
+	_star_light.blend_mode = Light2D.BLEND_MODE_ADD
+	_star_light.range_item_cull_mask = 2 # ONLY lights ships on Light Mask Layer 2
+	add_child(_star_light)
+
+	_refresh_nearest_star()
+	_update_star_light()
+
+
+func _refresh_nearest_star() -> void:
+	if player_ship == null or system_records.is_empty():
+		return
+
+	var ship_pos := player_ship.global_position
+	var best_dist_sq := INF
+	for record in system_records:
+		if record["type"] == "jump_gate":
+			continue
+		var d_sq := ship_pos.distance_squared_to(record["world_pos"])
+		if d_sq < best_dist_sq:
+			best_dist_sq = d_sq
+			_active_star_pos = record["world_pos"]
+			_active_star_type = record["type"]
+
+
+func _update_star_light() -> void:
+	if _star_light == null or player_ship == null:
+		return
+
+	_refresh_nearest_star()
+
+	var to_star := _active_star_pos - player_ship.global_position
+	var dist := to_star.length()
+	var dir := to_star / maxf(dist, 0.001) if dist > 0.01 else Vector2.UP
+
+	# Keep light 320px toward the star (or directly at star center when flying right over it)
+	_star_light.global_position = player_ship.global_position + dir * minf(dist, 320.0)
+
+	# Tint by star type
+	match _active_star_type:
+		"red_dwarf_system":
+			_star_light.color = Color(1.0, 0.62, 0.44)
+		"black_hole_system":
+			_star_light.color = Color(1.0, 0.72, 0.48)
+		_:
+			_star_light.color = Color(1.0, 0.94, 0.78)
+
+	# Brighten smoothly when flying close to the star; dim slightly in deep interstellar space
+	var proximity := clampf(1.0 - (dist / UniverseGenerator.SYSTEM_RADIUS), 0.0, 1.0)
+	_star_light.energy = star_light_base_energy * (0.45 + 0.55 * proximity) + pow(proximity, 3.0) * star_light_close_boost
