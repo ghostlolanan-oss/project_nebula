@@ -1,0 +1,21 @@
+[gd_scene format=3 uid="uid://fidw88ad6jyh"]
+
+[ext_resource type="Script" uid="uid://vdwg0q84ftqf" path="res://space_background.gd" id="1_lwgpg"]
+
+[node name="SpaceBackground" type="CanvasLayer" unique_id=1085026131]
+script = ExtResource("1_lwgpg")
+backdrop_display_size = null
+procedural_nebula_res = null
+interstellar_gap_px = null
+backdrop_parallax = null
+auto_compute_parallax = null
+max_active_sector_nodes = null
+star_tile_size = null
+star_scale = null
+far_star_parallax = null
+mid_star_parallax = null
+near_star_parallax = null
+animation_layer_parallax = null
+midground_props_parallax = null
+zoom_coupling = null
+default_void_color = null

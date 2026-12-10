@@ -2,26 +2,19 @@
 
 [ext_resource type="Script" uid="uid://b5uv1ms2sgv63" path="res://scenes/main/space_world.gd" id="1_yghvv"]
 [ext_resource type="PackedScene" uid="uid://c2om2006gcaqy" path="res://scenes/ships/PlayerShip.tscn" id="2_3fcyd"]
-[ext_resource type="Texture2D" uid="uid://cbsl2n1qvbqbf" path="res://bckgroung.png" id="2_68saa"]
+[ext_resource type="PackedScene" uid="uid://fidw88ad6jyh" path="res://scenes/main/space_background.tscn" id="2_4sap4"]
 [ext_resource type="Script" uid="uid://cbjf7p0ugb8tb" path="res://scenes/main/minimap.gd" id="4_5skwe"]
 [ext_resource type="PackedScene" uid="uid://da3mqrmo8pksu" path="res://Asteroid.tscn" id="5_5kw78"]
 [ext_resource type="Script" uid="uid://bomqvrjqc1xqe" path="res://scripts/inventory_ui.gd" id="6_4sap4"]
 
 [node name="SpaceWorld" type="Node2D" unique_id=176499777]
 script = ExtResource("1_yghvv")
+universe_seed = 98745
+galaxy_system_count = 69
+galaxy_structure = 5
 spawn_raider_on_start = true
 
-[node name="Parallax2D" type="Parallax2D" parent="." unique_id=983139471]
-z_index = -2
-scroll_offset = Vector2(1313, 846)
-repeat_size = Vector2(1280, 720)
-repeat_times = 6
-
-[node name="Bckgroung" type="Sprite2D" parent="Parallax2D" unique_id=1737068067]
-z_index = -10
-texture_repeat = 2
-position = Vector2(0, -4)
-texture = ExtResource("2_68saa")
+[node name="SpaceBackground" parent="." unique_id=1085026131 instance=ExtResource("2_4sap4")]
 
 [node name="WorldContainer" type="Node2D" parent="." unique_id=715414224]
 z_index = -1

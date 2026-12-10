@@ -1,5 +1,30 @@
 extends Node2D
 
+var space_bg: SpaceBackground
+
+
+func _setup_space_background() -> void:
+	space_bg = get_node_or_null("SpaceBackground") as SpaceBackground
+	if space_bg == null:
+		space_bg = SpaceBackground.new()
+		space_bg.name = "SpaceBackground"
+		add_child(space_bg)
+
+	if _cam != null:
+		space_bg.set_target_camera(_cam)
+
+	_register_sectors_with_background(galaxy_data["sectors"])
+
+
+func _register_sectors_with_background(sectors: Array) -> void:
+	var bg_systems: Array[Dictionary] = []
+	for s in sectors:
+		bg_systems.append({
+			"position": s["world_pos"],
+			"seed": int(s["system_seed"]),
+		})
+	space_bg.configure_star_systems(bg_systems)
+
 @onready var galaxy_container: Node2D = $GalaxyContainer
 @onready var world_container: Node2D = $WorldContainer
 @onready var player_ship: CharacterBody2D = $PlayerShip
@@ -19,7 +44,7 @@ const GALAXY_MARKER_SIZE: float = 6000.0
 
 @export_group("Galaxy Generation")
 @export var universe_seed: int = 98765
-@export var galaxy_system_count: int = 42
+@export var galaxy_system_count: int = 80
 @export var galaxy_structure: UniverseGenerator.GalaxyStructure = UniverseGenerator.GalaxyStructure.SPIRAL_THREE_ARMED
 
 @export_group("Streaming")
@@ -87,6 +112,7 @@ func _ready() -> void:
 	minimap.setup_minimap(player_ship, self)
 
 	_setup_camera_zoom()
+	_setup_space_background()
 	_setup_star_light()
 	_update_streaming()
 	spawn_test_asteroid_field()

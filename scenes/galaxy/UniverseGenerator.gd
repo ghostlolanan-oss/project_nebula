@@ -340,7 +340,7 @@ func _add_body(
 
 func generate_galaxy_data(
 	galaxy_index: int,
-	system_count: int = 42,
+	system_count: int = 80,
 	structure: GalaxyStructure = GalaxyStructure.AUTO
 ) -> Dictionary:
 	var gal_seed := get_galaxy_seed(galaxy_index)

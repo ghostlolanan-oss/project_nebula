@@ -4,6 +4,7 @@
 [ext_resource type="Script" uid="uid://btqjl24qs6std" path="res://scenes/ships/tether_collector.gd" id="3_fslwh"]
 [ext_resource type="Texture2D" uid="uid://d2nmmhrfqsxav" path="res://assets/interceptor_64x64_strafe_sheet_576x64.png" id="4_vmtu6"]
 [ext_resource type="Texture2D" uid="uid://d3csd0bhnwf6r" path="res://assets/interceptor_64x64_strafe_normal_576x64.png" id="5_r3tre"]
+[ext_resource type="Script" uid="uid://c3i2gk3tg2toj" path="res://scenes/ships/ship_thruster.gd" id="5_vmtu6"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_fpfgm"]
 radius = 25.0
@@ -36,3 +37,11 @@ light_mask = 2
 texture = SubResource("CanvasTexture_fpfgm")
 hframes = 9
 frame = 4
+
+[node name="Node2D" type="Node2D" parent="." unique_id=718322202]
+position = Vector2(-5, 29)
+script = ExtResource("5_vmtu6")
+
+[node name="Node2D2" type="Node2D" parent="." unique_id=526558007]
+position = Vector2(5, 29)
+script = ExtResource("5_vmtu6")
