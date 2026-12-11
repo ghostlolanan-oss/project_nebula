@@ -6,23 +6,23 @@ signal cluster_depleted(cluster: AsteroidCluster)
 const ASTEROID_SCENE: PackedScene = preload("res://asteroid.tscn")
 
 @export_group("Mineable Asteroids")
-@export var min_asteroids: int = 3
+@export var min_asteroids: int = 2
 @export var max_asteroids: int = 4
 @export var cluster_radius: float = 750.0
-@export var min_asteroid_spacing: float = 300.0
+@export var min_asteroid_spacing: float = 250.0
 
 @export_group("Background Shader Asteroids")
 @export var bg_asteroid_count: int = 9
 @export var bg_radius_multiplier: float = 1.35
-@export var bg_tint: Color = Color(0.48, 0.55, 0.66, 0.42)
-@export var bg_z_index: int = -1 # Above planets (-3) & moons (-2), below ship & mineable asteroids (0)
+@export var bg_tint: Color = Color(0.55, 0.58, 0.62, 0.42)
+@export var bg_z_index: int = -1 # Above planets (-3) & moons (-2), below ship & mineable asteroids (0+)
 
 var cluster_seed: int = 0
 var star_world_pos: Vector2 = Vector2.ZERO
 var is_streamed: bool = false
 var is_depleted: bool = false
 
-var _bg_container: CanvasGroup
+var _bg_container: Node2D
 var _mineable_container: Node2D
 var _bg_asteroids: Array[Dictionary] = []
 
@@ -41,25 +41,27 @@ func _ready() -> void:
 		if cluster_seed == 0:
 			cluster_seed = randi()
 
-	# Use a CanvasGroup so bg_tint fades the asteroid shader cleanly with zero alpha-overlap seams
+	# Plain Node2D avoids CanvasGroup backbuffer bugs in GL Compatibility
 	var existing_bg := get_node_or_null("BackgroundChunks")
 	if existing_bg is CanvasGroup:
-		_bg_container = existing_bg as CanvasGroup
-	else:
-		if existing_bg != null:
-			existing_bg.name = "OldBackgroundChunks"
-			existing_bg.queue_free()
-		_bg_container = CanvasGroup.new()
+		existing_bg.name = "OldBackgroundChunks"
+		existing_bg.queue_free()
+		_bg_container = null
+	elif existing_bg is Node2D:
+		_bg_container = existing_bg as Node2D
+
+	if _bg_container == null:
+		_bg_container = Node2D.new()
 		_bg_container.name = "BackgroundChunks"
 		add_child(_bg_container)
 
 	_bg_container.z_index = bg_z_index
 	_bg_container.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_bg_container.self_modulate = bg_tint
-	_bg_container.fit_margin = 64.0
-	_bg_container.clear_margin = 64.0
+	_bg_container.modulate = bg_tint
 
 	_mineable_container = get_node_or_null("MineableAsteroids") as Node2D
+	if _mineable_container == null:
+		_mineable_container = get_node_or_null("MineableAsteroid") as Node2D
 	if _mineable_container == null:
 		_mineable_container = Node2D.new()
 		_mineable_container.name = "MineableAsteroids"
@@ -180,12 +182,12 @@ func _find_valid_position(
 
 
 func _on_mineable_child_exiting(_node: Node) -> void:
-	if not is_depleted and is_inside_tree():
+	if not is_depleted and not is_queued_for_deletion() and is_inside_tree():
 		call_deferred(&"_check_depleted")
 
 
 func _check_depleted() -> void:
-	if is_depleted or not is_inside_tree():
+	if is_depleted or is_queued_for_deletion() or not is_inside_tree():
 		return
 	for child in _mineable_container.get_children():
 		if child is Asteroid and not child.is_queued_for_deletion():

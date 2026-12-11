@@ -1,0 +1,21 @@
+[gd_scene format=3 uid="uid://dssbvrthwk7x5"]
+
+[ext_resource type="Script" uid="uid://5xf7vluxkixw" path="res://populated_planet_overlay.gd" id="1_ky50c"]
+[ext_resource type="Script" uid="uid://b5vn52q5s4nx8" path="res://floating_quest_box.gd" id="1_paa83"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_fpfgm"]
+
+[node name="PopulatedPlanetOverlay" type="Node2D" unique_id=2057922987]
+script = ExtResource("1_ky50c")
+
+[node name="OrbitalDefenses" type="Node2D" parent="." unique_id=1812510567]
+
+[node name="FloatingQuestBox" type="Node2D" parent="." unique_id=754059673]
+script = ExtResource("1_paa83")
+
+[node name="AnchorLine" type="Line2D" parent="FloatingQuestBox" unique_id=1636397021]
+
+[node name="InteractArea" type="Area2D" parent="FloatingQuestBox" unique_id=1448600130]
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="FloatingQuestBox/InteractArea" unique_id=1123535476]
+shape = SubResource("RectangleShape2D_fpfgm")

@@ -76,6 +76,7 @@ var _base_crack_tex_size: int = 0
 var _crack_dirty: bool = false
 
 var _extra_colliders: Array[CollisionShape2D] = []
+var _debris_tween: Tween
 
 
 func _ready() -> void:
@@ -90,6 +91,7 @@ func _ready() -> void:
 		gravity_scale = 0.0
 		if base_collision_shape != null:
 			base_collision_shape.disabled = true
+		polygon.z_index = 0
 		set_physics_process(false)
 	else:
 		collision_layer = 2
@@ -123,7 +125,13 @@ func _setup_unique_material() -> void:
 	_mat = src_mat.duplicate() as ShaderMaterial
 	polygon.material = _mat
 
-	if custom_color_ramp != null:
+	if is_background_decor:
+		# Dark desaturated grey palette so background rocks clearly separate from mineable asteroids
+		_mat.set_shader_parameter(&"use_color_ramp", false)
+		_mat.set_shader_parameter(&"color_shadow", Color(0.11, 0.12, 0.14, 1.0))
+		_mat.set_shader_parameter(&"color_mid", Color(0.20, 0.22, 0.25, 1.0))
+		_mat.set_shader_parameter(&"color_highlight", Color(0.32, 0.34, 0.38, 1.0))
+	elif custom_color_ramp != null:
 		_mat.set_shader_parameter(&"color_ramp", custom_color_ramp)
 		_mat.set_shader_parameter(&"use_color_ramp", true)
 	elif _mat.get_shader_parameter(&"color_ramp") == null:
@@ -2018,11 +2026,9 @@ func _spawn_detached_region(
 	piece._inherited_shape_bytes = shape_bytes
 	piece._inherited_chunk_hulls = chunk_hulls
 
-	# Set initial transform BEFORE add_child so physics interpolation never lerps from (0, 0)
-	piece.position = spawn_pos
-	piece.rotation = spawn_rot
-
 	var container := get_parent() if get_parent() != null else get_tree().current_scene
+	piece.position = container.to_local(spawn_pos)
+	piece.rotation = spawn_rot
 	container.add_child(piece)
 
 	piece.global_position = spawn_pos
@@ -2084,9 +2090,14 @@ func _spawn_fx_overlay(
 	fx_mat.set_shader_parameter(&"smoke_age", -1.0)
 	fx_poly.material = fx_mat
 
+	fx_poly.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	fx_poly.position = position
+	fx_poly.rotation = rotation
 	container.add_child(fx_poly)
 	fx_poly.global_position = global_position
 	fx_poly.global_rotation = global_rotation
+	if fx_poly.has_method(&"reset_physics_interpolation"):
+		fx_poly.reset_physics_interpolation()
 
 	var tw := fx_poly.create_tween()
 	tw.set_parallel(true)
@@ -2149,10 +2160,12 @@ func _spawn_resource_drops(count: int, origin_pos: Vector2 = Vector2.ZERO) -> vo
 		chunk.chunk_radius = rng.randf_range(11.0, 15.0)
 		chunk.star_world_pos = star_world_pos
 
-		container.add_child(chunk)
 		var offset := Vector2.RIGHT.rotated(rng.randf_range(0.0, TAU)) * rng.randf_range(6.0, 18.0)
+		chunk.position = container.to_local(spawn_origin + offset)
+		container.add_child(chunk)
 		chunk.global_position = spawn_origin + offset
-		chunk.update_star_light(star_world_pos)
+		if chunk.has_method(&"reset_physics_interpolation"):
+			chunk.reset_physics_interpolation()
 
 		var dir := offset.normalized()
 		chunk.apply_central_impulse(dir * rng.randf_range(28.0, 65.0))
@@ -2223,8 +2236,10 @@ func _trigger_debris_burst(origin_local: Vector2, dir_local: Vector2) -> void:
 	_mat.set_shader_parameter(&"debris_seed", burst_seed)
 	_mat.set_shader_parameter(&"debris_age", 0.0)
 
-	var tw := create_tween()
-	tw.tween_method(
+	if _debris_tween != null and _debris_tween.is_valid():
+		_debris_tween.kill()
+	_debris_tween = create_tween()
+	_debris_tween.tween_method(
 		func(t: float) -> void:
 			if _mat != null:
 				_mat.set_shader_parameter(&"debris_age", t),

@@ -32,3 +32,19 @@ func get_amount(resource_type: StringName) -> int:
 
 func pick_random_resource(rng: RandomNumberGenerator) -> StringName:
 	return &"gold" if rng.randf() < RESOURCE_DATA[&"gold"]["drop_weight"] else &"gray"
+
+func has_resources(requirements: Dictionary) -> bool:
+	for res_type in requirements:
+		if get_amount(res_type) < int(requirements[res_type]):
+			return false
+	return true
+
+
+func remove_resource(resource_type: StringName, amount: int = 1) -> bool:
+	if amount <= 0:
+		return true
+	if get_amount(resource_type) < amount:
+		return false
+	items[resource_type] -= amount
+	inventory_changed.emit(resource_type, items[resource_type], -amount)
+	return true

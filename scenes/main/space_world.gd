@@ -43,9 +43,13 @@ const MARKER_BODY := {
 
 const GALAXY_MARKER_SIZE: float = 6000.0
 
+@export_group("Quests")
+@export var populated_planet_scene: PackedScene = preload("res://PopulatedPlanetOverlay.tscn")
+
 @export_group("Asteroid Clusters")
 @export var asteroid_cluster_scene: PackedScene
 @export var spawn_test_asteroids_on_start: bool = false
+@export var cluster_respawn_time: float = 600.0 # 10 minutes after depletion
 
 @export_group("Galaxy Generation")
 @export var universe_seed: int = 98765
@@ -111,7 +115,11 @@ var system_roots: Dictionary = {}
 var system_constellation_nodes: Dictionary = {}
 var live_bodies: Dictionary = {}
 var live_clusters: Dictionary = {}
-var depleted_clusters: Dictionary = {}
+var system_clusters_state: Dictionary = {}    # system_seed -> Array[Dictionary] (active clusters)
+var lingering_bg_clusters: Array[Dictionary] = [] # depleted clusters kept alive until player flies away
+var _cluster_respawn_queue: Array[Dictionary] = []
+var _next_cluster_id: int = 100000
+var _world_elapsed_time: float = 0.0
 
 
 func _ready() -> void:
@@ -160,6 +168,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	_world_elapsed_time += delta
 	_update_star_light()
 
 	streaming_timer += delta
@@ -174,6 +183,7 @@ func _process(delta: float) -> void:
 		_refresh_nearest_star()
 		_sync_constellation_line_visibility()
 		_mark_nearby_systems_discovered()
+		_process_cluster_respawns()
 		_update_streaming()
 
 
@@ -320,9 +330,25 @@ func _find_start_position() -> Vector2:
 		discovered_systems[int(record["system_seed"])] = true
 		_active_system_seed = int(record["system_seed"])
 
-		if bodies.size() > 1:
-			var planet: Dictionary = bodies[1]
-			var planet_pos := positions[1]
+		# Find an existing habitable planet, or convert the first planet into the populated homeworld
+		var home_idx := -1
+		for i in range(1, bodies.size()):
+			if str(bodies[i]["type"]) == "earth_like":
+				home_idx = i
+				break
+		if home_idx == -1:
+			for i in range(1, bodies.size()):
+				if str(bodies[i]["class"]) == "planet":
+					home_idx = i
+					bodies[i]["type"] = "earth_like"
+					bodies[i]["size_px"] = UniverseGenerator.get_body_world_diameter("earth_like")
+					bodies[i]["render_config"] = UniverseGenerator.get_body_render_config("earth_like")
+					break
+
+		if home_idx != -1:
+			var planet: Dictionary = bodies[home_idx]
+			planet["is_populated_homeworld"] = true
+			var planet_pos := positions[home_idx]
 			var away := planet_pos.normalized()
 			var visual_scale: float = float(planet.get("render_config", {}).get("visual_scale", 1.0))
 			var safe_radius: float = float(planet["size_px"]) * 0.5 * maxf(1.0, visual_scale)
@@ -453,7 +479,7 @@ func _update_streaming() -> void:
 		var sys_pos: Vector2 = record["world_pos"]
 
 		if player_pos.distance_squared_to(sys_pos) > sys_unload_limit_sq:
-			if live_bodies.has(system_seed) or live_clusters.has(system_seed):
+			if live_bodies.has(system_seed) or live_clusters.has(system_seed) or _has_lingering_bg_in_system(system_seed):
 				_release_system(system_seed)
 			continue
 
@@ -476,20 +502,33 @@ func _update_streaming() -> void:
 			elif is_live and surface_dist >= unload_radius:
 				_despawn_body(system_seed, index)
 
-		var clusters: Array = data.get("asteroid_clusters", [])
+		var clusters: Array = _get_active_system_clusters(record)
 		for cluster_data in clusters:
-			var c_seed: int = int(cluster_data["seed"])
-			if depleted_clusters.has(c_seed):
-				continue
-			var c_index: int = int(cluster_data["index"])
+			var c_id: int = int(cluster_data.get("id", cluster_data["index"]))
 			var c_radius: float = float(cluster_data.get("radius", 750.0))
 			var c_dist := player_pos.distance_to(sys_pos + (cluster_data["pos"] as Vector2)) - c_radius
-			var c_live: bool = live_clusters.has(system_seed) and live_clusters[system_seed].has(c_index)
+			var c_live: bool = live_clusters.has(system_seed) and live_clusters[system_seed].has(c_id)
 
 			if not c_live and c_dist <= load_radius:
 				_spawn_asteroid_cluster(record, cluster_data)
 			elif c_live and c_dist >= unload_radius:
-				_despawn_asteroid_cluster(system_seed, c_index)
+				_despawn_asteroid_cluster(system_seed, c_id)
+
+	# Despawn depleted clusters' background asteroids ONLY when the player is far enough away
+	for i in range(lingering_bg_clusters.size() - 1, -1, -1):
+		var entry: Dictionary = lingering_bg_clusters[i]
+		var node := entry["node"] as Node2D
+		var sys_seed: int = int(entry["system_seed"])
+		if node == null or not is_instance_valid(node):
+			lingering_bg_clusters.remove_at(i)
+			_check_release_empty_system(sys_seed)
+			continue
+		var bg_dist := player_pos.distance_to(entry["world_pos"] as Vector2) - float(entry["radius"])
+		if bg_dist >= unload_radius:
+			node.queue_free()
+			lingering_bg_clusters.remove_at(i)
+			_check_release_empty_system(sys_seed)
+
 
 # --------------------------------------------------
 # CELESTIAL BODY SPAWNING & WORLD CONSTELLATION LINES
@@ -607,6 +646,7 @@ func _spawn_body(record: Dictionary, body: Dictionary, local_pos: Vector2) -> vo
 	interact_area.add_child(col_shape)
 	interact_area.body_entered.connect(_on_body_approached.bind(body))
 	body_node.add_child(interact_area)
+	
 
 	root.add_child(body_node)
 	live_bodies[system_seed][int(body["index"])] = {
@@ -615,16 +655,47 @@ func _spawn_body(record: Dictionary, body: Dictionary, local_pos: Vector2) -> vo
 		"body": body,
 		"interact_shape": circle,
 	}
+	
+	if bool(body.get("is_populated_homeworld", false)) and populated_planet_scene != null:
+		var overlay := populated_planet_scene.instantiate() as PopulatedPlanetOverlay
+		if overlay != null:
+			body_node.add_child(overlay)
+			overlay.setup(size * 0.5)
 
 
 func _resolve_asteroid_cluster_scene() -> void:
 	if asteroid_cluster_scene != null:
 		return
-	for path in ["res://scenes/asteroid_cluster.tscn", "res://asteroid_cluster.tscn"]:
+	for path in ["res://AsteroidCluster.tscn", "res://scenes/asteroid_cluster.tscn", "res://asteroid_cluster.tscn"]:
 		if ResourceLoader.exists(path):
 			asteroid_cluster_scene = load(path) as PackedScene
 			return
 	push_warning("space_world: Assign asteroid_cluster_scene in the Inspector!")
+
+
+func _get_active_system_clusters(record: Dictionary) -> Array:
+	var system_seed: int = int(record["system_seed"])
+	if not system_clusters_state.has(system_seed):
+		var data := _get_system_data(record)
+		var initial: Array = []
+		for c in data.get("asteroid_clusters", []):
+			initial.append((c as Dictionary).duplicate())
+		system_clusters_state[system_seed] = initial
+	return system_clusters_state[system_seed]
+
+
+func _find_system_record(system_seed: int) -> Dictionary:
+	for record in system_records:
+		if int(record["system_seed"]) == system_seed:
+			return record
+	return {}
+
+
+func _has_lingering_bg_in_system(system_seed: int) -> bool:
+	for entry in lingering_bg_clusters:
+		if int(entry["system_seed"]) == system_seed:
+			return true
+	return false
 
 
 func _spawn_asteroid_cluster(record: Dictionary, cluster_data: Dictionary) -> void:
@@ -632,6 +703,11 @@ func _spawn_asteroid_cluster(record: Dictionary, cluster_data: Dictionary) -> vo
 	var root := _get_system_root(record)
 	if not live_clusters.has(system_seed):
 		live_clusters[system_seed] = {}
+
+	var c_id: int = int(cluster_data.get("id", cluster_data["index"]))
+	# Strictly guarantee only ONE cluster scene instantiates per marker
+	if live_clusters[system_seed].has(c_id):
+		return
 
 	var cluster: AsteroidCluster = null
 	if asteroid_cluster_scene != null:
@@ -646,35 +722,114 @@ func _spawn_asteroid_cluster(record: Dictionary, cluster_data: Dictionary) -> vo
 	if cluster == null:
 		cluster = AsteroidCluster.new()
 
-	var c_index: int = int(cluster_data["index"])
 	var c_seed: int = int(cluster_data["seed"])
 	var c_radius: float = float(cluster_data.get("radius", 750.0))
+	var parent_body: int = int(cluster_data.get("parent_body", -1))
+	var world_pos: Vector2 = (record["world_pos"] as Vector2) + (cluster_data["pos"] as Vector2)
 
-	cluster.name = "AsteroidCluster_%d" % c_index
+	cluster.name = "AsteroidCluster_%d" % c_id
 	cluster.position = cluster_data["pos"]
 	cluster.configure(c_seed, record["world_pos"], c_radius)
-	cluster.cluster_depleted.connect(_on_cluster_depleted.bind(system_seed, c_index, c_seed))
+	cluster.cluster_depleted.connect(
+		_on_cluster_depleted.bind(system_seed, c_id, parent_body, world_pos, c_radius)
+	)
 
 	root.add_child(cluster)
-	live_clusters[system_seed][c_index] = cluster
+	live_clusters[system_seed][c_id] = cluster
 
 
-func _despawn_asteroid_cluster(system_seed: int, c_index: int) -> void:
+func _despawn_asteroid_cluster(system_seed: int, c_id: int) -> void:
 	if not live_clusters.has(system_seed):
 		return
 	var entries: Dictionary = live_clusters[system_seed]
-	if entries.has(c_index):
-		var node := entries[c_index] as Node2D
+	if entries.has(c_id):
+		var node := entries[c_id] as Node2D
 		if node != null and is_instance_valid(node):
 			node.queue_free()
-		entries.erase(c_index)
+		entries.erase(c_id)
 	_check_release_empty_system(system_seed)
 
 
-func _on_cluster_depleted(_cluster: AsteroidCluster, system_seed: int, c_index: int, c_seed: int) -> void:
-	depleted_clusters[c_seed] = true
+func _on_cluster_depleted(
+	cluster: AsteroidCluster,
+	system_seed: int,
+	c_id: int,
+	parent_body: int,
+	world_pos: Vector2,
+	c_radius: float
+) -> void:
+	# 1. Remove from active clusters immediately so its minimap marker disappears
+	if system_clusters_state.has(system_seed):
+		var active: Array = system_clusters_state[system_seed]
+		for i in range(active.size() - 1, -1, -1):
+			var entry: Dictionary = active[i]
+			if int(entry.get("id", entry["index"])) == c_id:
+				active.remove_at(i)
+				break
+
+	# 2. Move the live node to lingering_bg_clusters so background asteroids stay until player leaves
 	if live_clusters.has(system_seed):
-		(live_clusters[system_seed] as Dictionary).erase(c_index)
+		(live_clusters[system_seed] as Dictionary).erase(c_id)
+
+	if cluster != null and is_instance_valid(cluster):
+		lingering_bg_clusters.append({
+			"node": cluster,
+			"system_seed": system_seed,
+			"world_pos": world_pos,
+			"radius": c_radius,
+		})
+
+	# 3. Schedule a new random cluster respawn around the same planet in 10 minutes
+	if parent_body >= 0:
+		_cluster_respawn_queue.append({
+			"system_seed": system_seed,
+			"parent_body": parent_body,
+			"ready_at": _world_elapsed_time + cluster_respawn_time,
+		})
+
+
+func _process_cluster_respawns() -> void:
+	if _cluster_respawn_queue.is_empty():
+		return
+
+	for i in range(_cluster_respawn_queue.size() - 1, -1, -1):
+		var job: Dictionary = _cluster_respawn_queue[i]
+		if _world_elapsed_time < float(job["ready_at"]):
+			continue
+
+		_cluster_respawn_queue.remove_at(i)
+
+		var system_seed: int = int(job["system_seed"])
+		var parent_body: int = int(job["parent_body"])
+		var record := _find_system_record(system_seed)
+		if record.is_empty():
+			continue
+
+		var data := _get_system_data(record)
+		var bodies: Array = data.get("bodies", [])
+		if parent_body < 0 or parent_body >= bodies.size():
+			continue
+
+		var planet_body: Dictionary = bodies[parent_body]
+		var max_for_planet: int = clampi(int(planet_body.get("max_asteroid_clusters", 4)), 2, 4)
+		var active_clusters: Array = _get_active_system_clusters(record)
+
+		var current_for_planet := 0
+		for c in active_clusters:
+			if int(c.get("parent_body", -1)) == parent_body:
+				current_for_planet += 1
+
+		if current_for_planet >= max_for_planet:
+			continue
+
+		_next_cluster_id += 1
+		var new_cluster := UniverseGenerator.create_random_planet_cluster(
+			system_seed,
+			planet_body,
+			active_clusters,
+			_next_cluster_id
+		)
+		active_clusters.append(new_cluster)
 
 
 func _despawn_body(system_seed: int, index: int) -> void:
@@ -687,7 +842,8 @@ func _despawn_body(system_seed: int, index: int) -> void:
 func _check_release_empty_system(system_seed: int) -> void:
 	var no_bodies: bool = not live_bodies.has(system_seed) or (live_bodies[system_seed] as Dictionary).is_empty()
 	var no_clusters: bool = not live_clusters.has(system_seed) or (live_clusters[system_seed] as Dictionary).is_empty()
-	if no_bodies and no_clusters:
+	var no_lingering: bool = not _has_lingering_bg_in_system(system_seed)
+	if no_bodies and no_clusters and no_lingering:
 		_release_system(system_seed)
 
 
@@ -698,6 +854,10 @@ func _release_system(system_seed: int) -> void:
 	system_constellation_nodes.erase(system_seed)
 	live_bodies.erase(system_seed)
 	live_clusters.erase(system_seed)
+	for i in range(lingering_bg_clusters.size() - 1, -1, -1):
+		if int(lingering_bg_clusters[i]["system_seed"]) == system_seed:
+			lingering_bg_clusters.remove_at(i)
+
 
 func _on_body_approached(entering_node: Node2D, body_data: Dictionary) -> void:
 	if entering_node == player_ship:
@@ -755,22 +915,23 @@ func get_radar_data(
 			var body_class: String = body["class"]
 			if body_class == "moon" and not show_moons:
 				continue
-				
-		for cluster_data in data.get("asteroid_clusters", []):
-			if depleted_clusters.has(int(cluster_data["seed"])):
-				continue
+			contacts.append({
+				"pos": sys_pos + positions[int(body["index"])],
+				"kind": body_class,
+				"color": UniverseGenerator.BODY_COLOR.get(str(body["type"]), Color.WHITE),
+			})
+
+		for cluster_data in _get_active_system_clusters(record):
 			contacts.append({
 				"pos": sys_pos + (cluster_data["pos"] as Vector2),
 				"kind": "asteroid_cluster",
 				"color": UniverseGenerator.COLOR_ASTEROID_CLUSTER,
 			})
 
-
 	return {
 		"contacts": contacts,
 		"constellation_lines": constellation_lines,
 	}
-
 
 func get_radar_contacts(
 	center: Vector2,

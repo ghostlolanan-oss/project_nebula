@@ -19,12 +19,11 @@ config/icon="res://icon.svg"
 Projectile="*uid://bgcbnvjfcjjnb"
 Inventory="*uid://b5qhsx7wrn0fj"
 UniverseGenerator="*uid://dsb4k6tkt8mey"
+QuestManager="*uid://dgolw1mpjxdst"
 
 [display]
 
-window/size/viewport_width=1920
-window/size/viewport_height=1080
-window/size/resizable=false
+window/size/always_on_top=true
 window/subwindows/embed_subwindows=false
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"

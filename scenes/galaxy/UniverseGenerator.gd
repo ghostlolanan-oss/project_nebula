@@ -787,9 +787,10 @@ func _build_planetary_system(
 				m_ang
 			)
 
-		# Generate asteroid cluster placements around gas giants & rocky planets
+		# Generate 2-4 asteroid cluster placements around gas giants & rocky planets
 		_plan_planet_asteroid_clusters(
 			rng,
+			bodies[planet_index],
 			asteroid_clusters,
 			system_seed,
 			planet_index,
@@ -798,6 +799,7 @@ func _build_planetary_system(
 			p_type,
 			moon_angles
 		)
+
 
 func _pick_planet_type(
 	rng: RandomNumberGenerator,
@@ -923,8 +925,15 @@ func _add_body(
 	bodies.append(body)
 	return index
 
+func _get_cluster_gap_range(planet_type: String) -> Vector2:
+	if planet_type == "gas_giant":
+		return Vector2(1500.0, 2500.0)
+	return Vector2(1300.0, 2200.0)
+
+
 func _plan_planet_asteroid_clusters(
 	rng: RandomNumberGenerator,
+	planet_body: Dictionary,
 	asteroid_clusters: Array[Dictionary],
 	system_seed: int,
 	planet_index: int,
@@ -933,21 +942,19 @@ func _plan_planet_asteroid_clusters(
 	planet_type: String,
 	moon_angles: Array[float]
 ) -> void:
-	var cluster_count := 0
-	var gap_range := Vector2(1050.0, 1550.0)
-
 	match planet_type:
-		"gas_giant":
-			cluster_count = rng.randi_range(2, 3)
-			gap_range = Vector2(1150.0, 1750.0)
-		"mercury_like", "lava", "desert", "ice", "earth_like":
-			cluster_count = rng.randi_range(1, 2)
-			gap_range = Vector2(1050.0, 1550.0)
+		"gas_giant", "mercury_like", "lava", "desert", "ice", "earth_like":
+			pass
 		_:
+			planet_body["max_asteroid_clusters"] = 0
 			return
 
+	var cluster_count := rng.randi_range(2, 4)
+	planet_body["max_asteroid_clusters"] = cluster_count
+	var gap_range := _get_cluster_gap_range(planet_type)
+
 	var used_angles: Array[float] = moon_angles.duplicate()
-	var min_gap := deg_to_rad(52.0)
+	var min_gap := deg_to_rad(70.0)
 
 	for _i in range(cluster_count):
 		var chosen_angle := _pick_clear_angle_rng(rng, used_angles, min_gap)
@@ -958,6 +965,7 @@ func _plan_planet_asteroid_clusters(
 		var c_index := asteroid_clusters.size()
 
 		asteroid_clusters.append({
+			"id": c_index,
 			"index": c_index,
 			"seed": hash([system_seed, "asteroid_cluster", c_index]),
 			"parent_body": planet_index,
@@ -967,8 +975,47 @@ func _plan_planet_asteroid_clusters(
 		})
 
 
+func create_random_planet_cluster(
+	system_seed: int,
+	planet_body: Dictionary,
+	existing_clusters: Array,
+	new_id: int
+) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+
+	var planet_index: int = int(planet_body["index"])
+	var planet_pos: Vector2 = planet_body["pos"]
+	var planet_type: String = str(planet_body["type"])
+	var planet_radius: float = _body_diameter(planet_type) * 0.5
+	var gap_range := _get_cluster_gap_range(planet_type)
+
+	var used_angles: Array[float] = []
+	for a in planet_body.get("moon_angles", []):
+		used_angles.append(float(a))
+	for c in existing_clusters:
+		if int(c.get("parent_body", -1)) == planet_index:
+			var offset: Vector2 = (c["pos"] as Vector2) - planet_pos
+			if offset.length_squared() > 1.0:
+				used_angles.append(offset.angle())
+
+	var chosen_angle := _pick_clear_angle_rng(rng, used_angles, deg_to_rad(70.0))
+	var dist := planet_radius + rng.randf_range(gap_range.x, gap_range.y)
+	var c_pos := planet_pos + Vector2.from_angle(chosen_angle) * dist
+
+	return {
+		"id": new_id,
+		"index": new_id,
+		"seed": hash([system_seed, "asteroid_cluster_respawn", planet_index, new_id, rng.randi()]),
+		"parent_body": planet_index,
+		"planet_type": planet_type,
+		"pos": c_pos,
+		"radius": 750.0,
+	}
+
+
 func _pick_clear_angle_rng(rng: RandomNumberGenerator, used_angles: Array[float], min_gap: float) -> float:
-	for _attempt in range(20):
+	for _attempt in range(28):
 		var candidate := rng.randf() * TAU
 		var clear := true
 		for a in used_angles:
@@ -978,6 +1025,7 @@ func _pick_clear_angle_rng(rng: RandomNumberGenerator, used_angles: Array[float]
 		if clear:
 			return candidate
 	return rng.randf() * TAU
+
 
 # --------------------------------------------------
 # MINIMALIST PIXEL-ART GALAXY GENERATOR
