@@ -1,0 +1,10 @@
+[gd_scene format=3 uid="uid://cus8sofgedus5"]
+
+[ext_resource type="Script" uid="uid://ctbk048y8uhue" path="res://asteroid_cluster.gd" id="1_bpm3l"]
+
+[node name="AsteroidCluster" type="Node2D" unique_id=1462567886]
+script = ExtResource("1_bpm3l")
+
+[node name="BackgroundChunks" type="Node2D" parent="." unique_id=441690676]
+
+[node name="MineableAsteroid" type="Node2D" parent="." unique_id=312883417]

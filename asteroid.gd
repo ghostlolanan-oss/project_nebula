@@ -15,7 +15,8 @@ enum ClusterShape {
 }
 
 @export var size_tier: SizeTier = SizeTier.LARGE
-@export var health: float = 36.0
+@export var health: float = 50.0
+@export var is_background_decor: bool = false
 # World pixels per art pixel (4 gives 64x64 art px for Large, 32x32 Medium, 16x16 Small)
 @export_range(1, 8) var art_pixel_size: int = 4
 @export var min_spin_speed: float = 0.08
@@ -81,20 +82,30 @@ func _ready() -> void:
 	scale = Vector2.ONE
 	polygon.scale = Vector2.ONE
 
-	collision_layer = 2
-	collision_mask = 2 # Change to (1 | 2) if your player ship is on Layer 1 and should also collide
-	gravity_scale = 0.0
-	lock_rotation = false
-	can_sleep = true
-	angular_damp_mode = RigidBody2D.DAMP_MODE_REPLACE
-	angular_damp = 0.0
+	if is_background_decor:
+		freeze = true
+		freeze_mode = RigidBody2D.FREEZE_MODE_KINEMATIC
+		collision_layer = 0
+		collision_mask = 0
+		gravity_scale = 0.0
+		if base_collision_shape != null:
+			base_collision_shape.disabled = true
+		set_physics_process(false)
+	else:
+		collision_layer = 2
+		collision_mask = 2 # Change to (1 | 2) if your player ship is on Layer 1 and should also collide
+		gravity_scale = 0.0
+		lock_rotation = false
+		can_sleep = true
+		angular_damp_mode = RigidBody2D.DAMP_MODE_REPLACE
+		angular_damp = 0.0
 
-	if physics_material_override == null:
-		if _default_physics_material == null:
-			_default_physics_material = PhysicsMaterial.new()
-			_default_physics_material.bounce = 0.35
-			_default_physics_material.friction = 0.25
-		physics_material_override = _default_physics_material
+		if physics_material_override == null:
+			if _default_physics_material == null:
+				_default_physics_material = PhysicsMaterial.new()
+				_default_physics_material.bounce = 0.35
+				_default_physics_material.friction = 0.25
+			physics_material_override = _default_physics_material
 
 	polygon.antialiased = false
 	polygon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -150,12 +161,15 @@ func generate_asteroid() -> void:
 	_max_health = maxf(health, 1.0)
 
 	var reused_shape := false
-	if inherited_from_parent and not _inherited_chunk_grid.is_empty():
+	if is_background_decor:
+		_generate_fresh_chunk_cluster(rng)
+		_edges.clear()
+		_chunk_hulls.clear()
+	elif inherited_from_parent and not _inherited_chunk_grid.is_empty():
 		_tex_size = _inherited_grid_size
 		_chunk_grid = _inherited_chunk_grid
 		_chunks = _inherited_chunks
 
-		# Reuse pre-shifted seams from parent whenever available (skips full-grid seam extraction + PCA)
 		if _edges_have_samples(_inherited_edges):
 			_edges = _inherited_edges
 		else:
@@ -175,8 +189,9 @@ func generate_asteroid() -> void:
 
 	_rebuild_visuals_and_colliders(reused_shape)
 
-	var spin_dir := -1.0 if rng.randf() < 0.5 else 1.0
-	angular_velocity = spin_dir * rng.randf_range(min_spin_speed, max_spin_speed)
+	if not is_background_decor:
+		var spin_dir := -1.0 if rng.randf() < 0.5 else 1.0
+		angular_velocity = spin_dir * rng.randf_range(min_spin_speed, max_spin_speed)
 
 	if _mat != null:
 		var seed_float := float(asteroid_seed % 10000) * 0.137 + 1.0
@@ -1074,6 +1089,8 @@ func _rebuild_visuals_and_colliders(reuse_shape_bytes: bool = false) -> void:
 
 	_rebuild_base_crack_bytes()
 	_update_crack_texture()
+	if is_background_decor:
+		return
 	_rebuild_compound_colliders()
 
 	var solid_px := 0
@@ -1440,9 +1457,9 @@ func update_star_light(star_pos: Vector2) -> void:
 
 
 func take_damage(amount: float, hit_global_pos: Vector2 = Vector2.ZERO) -> void:
-	if is_destroying:
+	if is_destroying or is_background_decor:
 		return
-
+	
 	health -= amount
 
 	# Single-chunk asteroid has no internal seams: shatter cleanly into resources when depleted

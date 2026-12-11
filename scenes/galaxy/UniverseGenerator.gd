@@ -7,10 +7,10 @@ extends Node
 const BODY_UNIT: float = 600.0
 
 # Furthest anything inside one star system may be from its star.
-const SYSTEM_RADIUS: float = 28000.0
+const SYSTEM_RADIUS: float = 45000.0
 
 # Minimum distance between neighboring sector centers (> 2.25 * SYSTEM_RADIUS -> zero system overlap).
-const SECTOR_MIN_SEP: float = 66000.0
+const SECTOR_MIN_SEP: float = 100000.0
 
 enum GalaxyStructure {
 	AUTO,
@@ -195,11 +195,11 @@ const SECTOR_PREFIXES: PackedStringArray = [
 # =====================================================================
 #  STATIC CONSTELLATION SPACING (PRESERVING ORIGINAL ORBITAL RADII)
 # =====================================================================
-const FIRST_ORBIT_GAP: float = 2200.0
-const PLANET_GAP_MIN: float = 1800.0
-const PLANET_GAP_MAX: float = 3200.0
-const MOON_GAP: float = 900.0
-const MOON_STEP: float = 800.0
+const FIRST_ORBIT_GAP: float = 3400.0
+const PLANET_GAP_MIN: float = 2800.0
+const PLANET_GAP_MAX: float = 4800.0
+const MOON_GAP: float = 1800.0
+const MOON_STEP: float = 1200.0
 
 # ---- Harmonized astronomical palette for blips / minimap ----
 const COLOR_VOID := Color("#05090f")
@@ -216,6 +216,7 @@ const COLOR_LAVA := Color("#e85d38")
 const COLOR_DESERT := Color("#d89a56")
 const COLOR_ICE := Color("#88d4ee")
 const COLOR_GAS_GIANT := Color("#d98b5f")
+const COLOR_ASTEROID_CLUSTER := Color("#f4b044")
 
 # ---- Base body sizes in body_unit steps (x body_unit x scale = world units, diameter) ----
 const BODY_SIZE := {
@@ -367,7 +368,6 @@ func get_body_render_config(body_type: String) -> Dictionary:
 
 	_render_config_cache[body_type] = cfg
 	return cfg.duplicate()
-
 
 func get_body_visual_extent_radius(body_type: String) -> float:
 	if _visual_extent_cache.has(body_type):
@@ -613,6 +613,7 @@ func generate_system_data(system_seed: int, system_type: String = "yellow_star_s
 
 	var bodies: Array[Dictionary] = []
 	var constellation_edges: Array[Vector2i] = []
+	var asteroid_clusters: Array[Dictionary] = []
 
 	match system_type:
 		"black_hole_system":
@@ -620,21 +621,21 @@ func generate_system_data(system_seed: int, system_type: String = "yellow_star_s
 		"jump_gate":
 			_add_body(bodies, "jump_gate", system_seed, -1, Vector2.ZERO)
 		"red_dwarf_system":
-			_build_planetary_system(rng, bodies, constellation_edges, system_seed, "red_dwarf")
+			_build_planetary_system(rng, bodies, constellation_edges, asteroid_clusters, system_seed, "red_dwarf")
 		"neutron_star_system":
-			_build_planetary_system(rng, bodies, constellation_edges, system_seed, "neutron_star")
+			_build_planetary_system(rng, bodies, constellation_edges, asteroid_clusters, system_seed, "neutron_star")
 		_:
-			_build_planetary_system(rng, bodies, constellation_edges, system_seed, "yellow_star")
+			_build_planetary_system(rng, bodies, constellation_edges, asteroid_clusters, system_seed, "yellow_star")
 
 	var positions := get_body_positions(bodies)
 	return {
 		"bodies": bodies,
 		"positions": positions,
 		"constellation_edges": constellation_edges,
+		"asteroid_clusters": asteroid_clusters,
 		"system_type": system_type,
 		"radius": SYSTEM_RADIUS,
 	}
-
 
 # Static positions: planets no longer orbit (t is ignored for compatibility).
 func get_body_positions(bodies: Array, _t: float = 0.0) -> PackedVector2Array:
@@ -658,6 +659,7 @@ func _build_planetary_system(
 	rng: RandomNumberGenerator,
 	bodies: Array[Dictionary],
 	constellation_edges: Array[Vector2i],
+	asteroid_clusters: Array[Dictionary],
 	system_seed: int,
 	star_type: String
 ) -> void:
@@ -673,7 +675,6 @@ func _build_planetary_system(
 	var planet_count := rng.randi_range(5, 9)
 	var outer_edge := star_radius + FIRST_ORBIT_GAP
 
-	# 1. Plan radial orbital slots first (preserves original star system scale & orbital distances)
 	var planned_planets: Array[Dictionary] = []
 	for i in range(planet_count):
 		var gap := rng.randf_range(PLANET_GAP_MIN, PLANET_GAP_MAX)
@@ -690,13 +691,13 @@ func _build_planetary_system(
 			"ice", "desert": moon_count = rng.randi_range(0, 1)
 
 		var moon_orbits: Array[float] = []
-		var extent := p_radius
+		var extent := p_radius + 1400.0 # Reserve room for local asteroid clusters
 		for m in range(moon_count):
 			moon_orbits.append(
-				p_radius + MOON_GAP + float(m) * MOON_STEP + rng.randf_range(0.0, 200.0)
+				p_radius + MOON_GAP + float(m) * MOON_STEP + rng.randf_range(0.0, 260.0)
 			)
 		if moon_count > 0:
-			extent = moon_orbits[moon_count - 1] + moon_radius
+			extent = maxf(extent, moon_orbits[moon_count - 1] + moon_radius)
 
 		var orbit_radius := outer_edge + gap + extent
 		if orbit_radius + extent > SYSTEM_RADIUS:
@@ -715,9 +716,6 @@ func _build_planetary_system(
 	if planned_planets.is_empty():
 		return
 
-	# 2. Arrange planned planets into a clean 1-arm or 2-arm constellation radiating from the star.
-	#    Every planetary body along an arm connects only to its predecessor and (if not a tip)
-	#    its successor -> strictly 1 or 2 connections per body, zero line crossings.
 	var use_two_arms: bool = planned_planets.size() >= 4 and rng.randf() < 0.65
 	var base_angle: float = rng.randf() * TAU
 
@@ -740,13 +738,11 @@ func _build_planetary_system(
 
 		var angle: float = arm_angles[arm]
 		if arm_prev_idx[arm] != star_index:
-			# Gentle zig-zag / sweeping constellation hop at the planet's orbital radius
 			var step: float = rng.randf_range(0.36, 0.72) if use_two_arms else rng.randf_range(0.45, 0.92)
 			if rng.randf() < 0.42:
 				arm_dirs[arm] = -arm_dirs[arm]
 			var candidate: float = angle + arm_dirs[arm] * step
 
-			# Keep two-arm constellations in opposite hemispheres so arms never cross
 			if use_two_arms:
 				var rel: float = wrapf(candidate - arm_anchor_angles[arm], -PI, PI)
 				if absf(rel) > 1.18:
@@ -755,12 +751,14 @@ func _build_planetary_system(
 			angle = candidate
 			arm_angles[arm] = angle
 
+		var p_type: String = str(spec["type"])
 		var orbit_radius: float = float(spec["orbit_radius"])
 		var p_pos := Vector2(cos(angle), sin(angle)) * orbit_radius
+		var p_radius := _body_diameter(p_type) * 0.5
 
 		var planet_index := _add_body(
 			bodies,
-			str(spec["type"]),
+			p_type,
 			system_seed,
 			star_index,
 			p_pos,
@@ -771,12 +769,13 @@ func _build_planetary_system(
 		_add_constellation_edge(bodies, constellation_edges, arm_prev_idx[arm], planet_index)
 		arm_prev_idx[arm] = planet_index
 
-		# Spawn static moons offset roughly perpendicular to the radial direction
 		var moon_orbits: Array = spec["moon_orbits"]
+		var moon_angles: Array[float] = []
 		var moon_base: float = angle + PI * 0.5 + rng.randf_range(-0.35, 0.35)
 		for m in range(moon_orbits.size()):
 			var m_rad: float = float(moon_orbits[m])
 			var m_ang: float = moon_base + float(m) * (TAU / float(maxi(moon_orbits.size(), 1))) + rng.randf_range(-0.22, 0.22)
+			moon_angles.append(m_ang)
 			var m_pos: Vector2 = p_pos + Vector2(cos(m_ang), sin(m_ang)) * m_rad
 			_add_body(
 				bodies,
@@ -788,6 +787,17 @@ func _build_planetary_system(
 				m_ang
 			)
 
+		# Generate asteroid cluster placements around gas giants & rocky planets
+		_plan_planet_asteroid_clusters(
+			rng,
+			asteroid_clusters,
+			system_seed,
+			planet_index,
+			p_pos,
+			p_radius,
+			p_type,
+			moon_angles
+		)
 
 func _pick_planet_type(
 	rng: RandomNumberGenerator,
@@ -913,6 +923,61 @@ func _add_body(
 	bodies.append(body)
 	return index
 
+func _plan_planet_asteroid_clusters(
+	rng: RandomNumberGenerator,
+	asteroid_clusters: Array[Dictionary],
+	system_seed: int,
+	planet_index: int,
+	planet_pos: Vector2,
+	planet_radius: float,
+	planet_type: String,
+	moon_angles: Array[float]
+) -> void:
+	var cluster_count := 0
+	var gap_range := Vector2(1050.0, 1550.0)
+
+	match planet_type:
+		"gas_giant":
+			cluster_count = rng.randi_range(2, 3)
+			gap_range = Vector2(1150.0, 1750.0)
+		"mercury_like", "lava", "desert", "ice", "earth_like":
+			cluster_count = rng.randi_range(1, 2)
+			gap_range = Vector2(1050.0, 1550.0)
+		_:
+			return
+
+	var used_angles: Array[float] = moon_angles.duplicate()
+	var min_gap := deg_to_rad(52.0)
+
+	for _i in range(cluster_count):
+		var chosen_angle := _pick_clear_angle_rng(rng, used_angles, min_gap)
+		used_angles.append(chosen_angle)
+
+		var dist := planet_radius + rng.randf_range(gap_range.x, gap_range.y)
+		var c_pos := planet_pos + Vector2.from_angle(chosen_angle) * dist
+		var c_index := asteroid_clusters.size()
+
+		asteroid_clusters.append({
+			"index": c_index,
+			"seed": hash([system_seed, "asteroid_cluster", c_index]),
+			"parent_body": planet_index,
+			"planet_type": planet_type,
+			"pos": c_pos,
+			"radius": 750.0,
+		})
+
+
+func _pick_clear_angle_rng(rng: RandomNumberGenerator, used_angles: Array[float], min_gap: float) -> float:
+	for _attempt in range(20):
+		var candidate := rng.randf() * TAU
+		var clear := true
+		for a in used_angles:
+			if absf(angle_difference(candidate, a)) < min_gap:
+				clear = false
+				break
+		if clear:
+			return candidate
+	return rng.randf() * TAU
 
 # --------------------------------------------------
 # MINIMALIST PIXEL-ART GALAXY GENERATOR

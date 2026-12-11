@@ -43,6 +43,10 @@ const MARKER_BODY := {
 
 const GALAXY_MARKER_SIZE: float = 6000.0
 
+@export_group("Asteroid Clusters")
+@export var asteroid_cluster_scene: PackedScene
+@export var spawn_test_asteroids_on_start: bool = false
+
 @export_group("Galaxy Generation")
 @export var universe_seed: int = 98765
 @export var galaxy_system_count: int = 80
@@ -106,6 +110,8 @@ var system_cache: Dictionary = {}
 var system_roots: Dictionary = {}
 var system_constellation_nodes: Dictionary = {}
 var live_bodies: Dictionary = {}
+var live_clusters: Dictionary = {}
+var depleted_clusters: Dictionary = {}
 
 
 func _ready() -> void:
@@ -125,8 +131,8 @@ func _ready() -> void:
 	_setup_camera_zoom()
 	_setup_space_background()
 	_setup_star_light()
+	_resolve_asteroid_cluster_scene()
 	_update_streaming()
-	spawn_test_asteroid_field()
 	_setup_raider_spawner()
 
 	print(
@@ -415,7 +421,7 @@ func _trim_system_cache() -> void:
 	for cached_seed in system_cache.keys():
 		if system_cache.size() <= system_cache_limit:
 			break
-		if not live_bodies.has(cached_seed):
+		if not live_bodies.has(cached_seed) and not live_clusters.has(cached_seed):
 			system_cache.erase(cached_seed)
 
 
@@ -447,7 +453,7 @@ func _update_streaming() -> void:
 		var sys_pos: Vector2 = record["world_pos"]
 
 		if player_pos.distance_squared_to(sys_pos) > sys_unload_limit_sq:
-			if live_bodies.has(system_seed):
+			if live_bodies.has(system_seed) or live_clusters.has(system_seed):
 				_release_system(system_seed)
 			continue
 
@@ -470,6 +476,20 @@ func _update_streaming() -> void:
 			elif is_live and surface_dist >= unload_radius:
 				_despawn_body(system_seed, index)
 
+		var clusters: Array = data.get("asteroid_clusters", [])
+		for cluster_data in clusters:
+			var c_seed: int = int(cluster_data["seed"])
+			if depleted_clusters.has(c_seed):
+				continue
+			var c_index: int = int(cluster_data["index"])
+			var c_radius: float = float(cluster_data.get("radius", 750.0))
+			var c_dist := player_pos.distance_to(sys_pos + (cluster_data["pos"] as Vector2)) - c_radius
+			var c_live: bool = live_clusters.has(system_seed) and live_clusters[system_seed].has(c_index)
+
+			if not c_live and c_dist <= load_radius:
+				_spawn_asteroid_cluster(record, cluster_data)
+			elif c_live and c_dist >= unload_radius:
+				_despawn_asteroid_cluster(system_seed, c_index)
 
 # --------------------------------------------------
 # CELESTIAL BODY SPAWNING & WORLD CONSTELLATION LINES
@@ -488,6 +508,7 @@ func _get_system_root(record: Dictionary) -> Node2D:
 
 	system_roots[system_seed] = root
 	live_bodies[system_seed] = {}
+	live_clusters[system_seed] = {}
 
 	# Add subtle dashed world-space constellation lines for this system
 	var data := _get_system_data(record)
@@ -596,12 +617,77 @@ func _spawn_body(record: Dictionary, body: Dictionary, local_pos: Vector2) -> vo
 	}
 
 
+func _resolve_asteroid_cluster_scene() -> void:
+	if asteroid_cluster_scene != null:
+		return
+	for path in ["res://scenes/asteroid_cluster.tscn", "res://asteroid_cluster.tscn"]:
+		if ResourceLoader.exists(path):
+			asteroid_cluster_scene = load(path) as PackedScene
+			return
+	push_warning("space_world: Assign asteroid_cluster_scene in the Inspector!")
+
+
+func _spawn_asteroid_cluster(record: Dictionary, cluster_data: Dictionary) -> void:
+	var system_seed: int = record["system_seed"]
+	var root := _get_system_root(record)
+	if not live_clusters.has(system_seed):
+		live_clusters[system_seed] = {}
+
+	var cluster: AsteroidCluster = null
+	if asteroid_cluster_scene != null:
+		var inst := asteroid_cluster_scene.instantiate()
+		if inst is AsteroidCluster:
+			cluster = inst as AsteroidCluster
+		else:
+			push_warning("space_world: asteroid_cluster_scene root is missing asteroid_cluster.gd — using AsteroidCluster.new() fallback.")
+			if inst != null:
+				inst.queue_free()
+
+	if cluster == null:
+		cluster = AsteroidCluster.new()
+
+	var c_index: int = int(cluster_data["index"])
+	var c_seed: int = int(cluster_data["seed"])
+	var c_radius: float = float(cluster_data.get("radius", 750.0))
+
+	cluster.name = "AsteroidCluster_%d" % c_index
+	cluster.position = cluster_data["pos"]
+	cluster.configure(c_seed, record["world_pos"], c_radius)
+	cluster.cluster_depleted.connect(_on_cluster_depleted.bind(system_seed, c_index, c_seed))
+
+	root.add_child(cluster)
+	live_clusters[system_seed][c_index] = cluster
+
+
+func _despawn_asteroid_cluster(system_seed: int, c_index: int) -> void:
+	if not live_clusters.has(system_seed):
+		return
+	var entries: Dictionary = live_clusters[system_seed]
+	if entries.has(c_index):
+		var node := entries[c_index] as Node2D
+		if node != null and is_instance_valid(node):
+			node.queue_free()
+		entries.erase(c_index)
+	_check_release_empty_system(system_seed)
+
+
+func _on_cluster_depleted(_cluster: AsteroidCluster, system_seed: int, c_index: int, c_seed: int) -> void:
+	depleted_clusters[c_seed] = true
+	if live_clusters.has(system_seed):
+		(live_clusters[system_seed] as Dictionary).erase(c_index)
+
+
 func _despawn_body(system_seed: int, index: int) -> void:
 	var entries: Dictionary = live_bodies[system_seed]
 	(entries[index]["node"] as Node2D).queue_free()
 	entries.erase(index)
+	_check_release_empty_system(system_seed)
 
-	if entries.is_empty():
+
+func _check_release_empty_system(system_seed: int) -> void:
+	var no_bodies: bool = not live_bodies.has(system_seed) or (live_bodies[system_seed] as Dictionary).is_empty()
+	var no_clusters: bool = not live_clusters.has(system_seed) or (live_clusters[system_seed] as Dictionary).is_empty()
+	if no_bodies and no_clusters:
 		_release_system(system_seed)
 
 
@@ -611,7 +697,7 @@ func _release_system(system_seed: int) -> void:
 		system_roots.erase(system_seed)
 	system_constellation_nodes.erase(system_seed)
 	live_bodies.erase(system_seed)
-
+	live_clusters.erase(system_seed)
 
 func _on_body_approached(entering_node: Node2D, body_data: Dictionary) -> void:
 	if entering_node == player_ship:
@@ -669,14 +755,16 @@ func get_radar_data(
 			var body_class: String = body["class"]
 			if body_class == "moon" and not show_moons:
 				continue
-
-			var index: int = body["index"]
+				
+		for cluster_data in data.get("asteroid_clusters", []):
+			if depleted_clusters.has(int(cluster_data["seed"])):
+				continue
 			contacts.append({
-				"pos": sys_pos + positions[index],
-				"kind": body_class,
-				"type": body["type"],
-				"color": UniverseGenerator.BODY_COLOR[body["type"]],
+				"pos": sys_pos + (cluster_data["pos"] as Vector2),
+				"kind": "asteroid_cluster",
+				"color": UniverseGenerator.COLOR_ASTEROID_CLUSTER,
 			})
+
 
 	return {
 		"contacts": contacts,
@@ -691,50 +779,6 @@ func get_radar_contacts(
 	show_moons: bool
 ) -> Array:
 	return get_radar_data(center, radar_range, show_bodies, show_moons)["contacts"]
-
-
-# --------------------------------------------------
-# TEST ASTEROIDS
-# --------------------------------------------------
-
-func spawn_test_asteroid_field() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.randomize()
-
-	var asteroid_count := 15
-	var spawn_radius := 2500.0
-
-	for i in range(asteroid_count):
-		var asteroid := ASTEROID_SCENE.instantiate() as Asteroid
-		if asteroid == null:
-			continue
-
-		var roll := rng.randf()
-		if roll < 0.35:
-			asteroid.size_tier = Asteroid.SizeTier.LARGE
-			asteroid.health = 96.0
-		elif roll < 0.75:
-			asteroid.size_tier = Asteroid.SizeTier.MEDIUM
-			asteroid.health = 40.0
-		else:
-			asteroid.size_tier = Asteroid.SizeTier.SMALL
-			asteroid.health = 20.0
-
-		asteroid.asteroid_seed = rng.randi()
-
-		var angle := rng.randf_range(0.0, TAU)
-		var distance := rng.randf_range(700.0, spawn_radius)
-		var offset := Vector2.RIGHT.rotated(angle) * distance
-
-		world_container.add_child(asteroid)
-
-		asteroid.global_position = player_ship.global_position + offset
-		asteroid.update_star_light(_active_star_pos)
-
-		var drift := Vector2.RIGHT.rotated(rng.randf_range(0.0, TAU))
-		asteroid.linear_velocity = drift * rng.randf_range(10.0, 45.0)
-
-	print("Spawned ", asteroid_count, " test asteroids")
 
 
 # --------------------------------------------------

@@ -3,14 +3,14 @@ extends TextureRect
 @export_group("Minimap")
 @export var compact_size: Vector2i = Vector2i(200, 200)
 @export var expanded_minimap_size: Vector2i = Vector2i(400, 300)
-@export var range_2x: float = 30000.0 # Local constellation neighborhood + moons
-@export var range_4x: float = 60000.0 # Covers roughly one full star system (diameter ~56k)
+@export var range_2x: float = 50000.0 # Local constellation neighborhood + moons
+@export var range_4x: float = 100000.0 # Covers roughly one full star system (diameter ~56k)
 @export var start_at_4x: bool = true
 
 @export_group("Isometric Galaxy Map")
 @export_range(1, 4, 1) var galaxy_pixel_scale: int = 1
-@export var galaxy_wide_world_span: float = 285000.0  # Level 1 (WIDE): regional cluster (~4 sectors), never full galaxy
-@export var galaxy_close_world_span: float = 92000.0  # Level 2 (CLOSE): zoomed into system + circling grid planets
+@export var galaxy_wide_world_span: float = 445000.0  # Level 1 (WIDE): regional cluster (~4 sectors), never full galaxy
+@export var galaxy_close_world_span: float = 145000.0  # Level 2 (CLOSE): zoomed into system + circling grid planets
 @export var holo_planet_orbit_speed: float = 0.24     # Gentle holographic circling speed (0.0 = static angles)
 @export var holo_orbit_scale: float = 0.86            # Keeps outer system rings neatly inside sector bounds
 
@@ -838,8 +838,23 @@ func _draw_pixel_minimap() -> void:
 					_base_canvas.draw_rect(Rect2(bp.x - 1, bp.y - 1, 3, 3), col, true)
 				"moon":
 					_base_canvas.draw_rect(Rect2(bp.x, bp.y, 1, 1), col, true)
+				"asteroid_cluster":
+					_base_canvas.draw_rect(Rect2(bp.x, bp.y - 2, 1, 1), col, true)
+					_base_canvas.draw_rect(Rect2(bp.x - 2, bp.y + 1, 1, 1), col, true)
+					_base_canvas.draw_rect(Rect2(bp.x + 2, bp.y + 1, 1, 1), col, true)
 				_:
 					_base_canvas.draw_rect(Rect2(bp.x - 1, bp.y - 1, 2, 2), col, true)
+
+		# Also draw any handcrafted (non-streamed) clusters placed manually in setpiece scenes
+		for cluster in get_tree().get_nodes_in_group("manual_minimap_clusters"):
+			if not (cluster is Node2D):
+				continue
+			var cp: Vector2 = (center + (cluster.global_position - ship_pos) * px_per_unit).floor()
+			if not blip_bounds.has_point(cp):
+				continue
+			_base_canvas.draw_rect(Rect2(cp.x, cp.y - 2, 1, 1), COL_TEXT_AMBER, true)
+			_base_canvas.draw_rect(Rect2(cp.x - 2, cp.y + 1, 1, 1), COL_TEXT_AMBER, true)
+			_base_canvas.draw_rect(Rect2(cp.x + 2, cp.y + 1, 1, 1), COL_TEXT_AMBER, true)
 
 		var fwd := Vector2.UP.rotated(ship_ref.rotation)
 		var side := Vector2.RIGHT.rotated(ship_ref.rotation)
