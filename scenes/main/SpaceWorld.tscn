@@ -12,7 +12,8 @@ script = ExtResource("1_yghvv")
 universe_seed = 98745
 galaxy_system_count = 69
 galaxy_structure = 5
-max_stream_radius = 10000.0
+min_stream_radius = 3000.0
+max_stream_radius = 60000.0
 spawn_raider_on_start = true
 
 [node name="SpaceBackground" parent="." unique_id=1085026131 instance=ExtResource("2_4sap4")]

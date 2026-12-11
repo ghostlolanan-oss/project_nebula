@@ -58,7 +58,12 @@ var _max_health: float = 36.0
 var _chunk_grid: PackedInt32Array = PackedInt32Array() # -1 = empty, >=0 = chunk_id
 var _chunks: Dictionary = {}                           # chunk_id -> metadata
 var _edges: Dictionary = {}                            # "a_b" -> seam metadata & ordered pixels
+static var _default_physics_material: PhysicsMaterial
+static var _cached_asteroid_scene: PackedScene
+
 var _crack_tex: ImageTexture
+var _base_crack_bytes: PackedByteArray = PackedByteArray()
+var _base_crack_tex_size: int = 0
 var _extra_colliders: Array[CollisionShape2D] = []
 
 
@@ -70,15 +75,16 @@ func _ready() -> void:
 	collision_mask = 2 # Change to (1 | 2) if your player ship is on Layer 1 and should also collide
 	gravity_scale = 0.0
 	lock_rotation = false
-	can_sleep = false
+	can_sleep = true
 	angular_damp_mode = RigidBody2D.DAMP_MODE_REPLACE
 	angular_damp = 0.0
 
 	if physics_material_override == null:
-		var pmat := PhysicsMaterial.new()
-		pmat.bounce = 0.35
-		pmat.friction = 0.25
-		physics_material_override = pmat
+		if _default_physics_material == null:
+			_default_physics_material = PhysicsMaterial.new()
+			_default_physics_material.bounce = 0.35
+			_default_physics_material.friction = 0.25
+		physics_material_override = _default_physics_material
 
 	polygon.antialiased = false
 	polygon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -265,9 +271,10 @@ func _generate_fresh_chunk_cluster(rng: RandomNumberGenerator) -> void:
 
 	# 5. Build persistent chunk metadata (soft 3D facet normal + subtle albedo bias)
 	_chunks.clear()
+	var centroids := _compute_all_chunk_centroids_px()
 	var active_ids := _get_unique_chunk_ids()
 	for cid in active_ids:
-		var c_center := _compute_chunk_centroid_px(cid)
+		var c_center: Vector2 = centroids.get(cid, center)
 		var radial := (c_center - center) / maxf(float(_tex_size) * 0.5, 1.0)
 		var rand_tilt := Vector2(rng.randf_range(-0.48, 0.48), rng.randf_range(-0.48, 0.48))
 		var facet_n := Vector3(radial.x * 0.55 + rand_tilt.x, radial.y * 0.55 + rand_tilt.y, 1.0).normalized()
@@ -358,21 +365,31 @@ func _cleanup_thin_and_tiny_chunks() -> void:
 				counts[cid] = int(counts.get(cid, 0)) + 1
 
 				# A "core" pixel has all 4 cardinal neighbors inside the SAME chunk (measures thickness >= 3px)
-				var same_4 := (
-					_chunk_grid[r + x - 1] == cid and
-					_chunk_grid[r + x + 1] == cid and
-					_chunk_grid[r + x - _tex_size] == cid and
-					_chunk_grid[r + x + _tex_size] == cid
-				)
-				if same_4:
+				var idx := r + x
+				var nb0 := _chunk_grid[idx - 1]
+				var nb1 := _chunk_grid[idx + 1]
+				var nb2 := _chunk_grid[idx - _tex_size]
+				var nb3 := _chunk_grid[idx + _tex_size]
+				if nb0 == cid and nb1 == cid and nb2 == cid and nb3 == cid:
 					core_counts[cid] = int(core_counts.get(cid, 0)) + 1
-
-				for nb in [_chunk_grid[r + x - 1], _chunk_grid[r + x + 1], _chunk_grid[r + x - _tex_size], _chunk_grid[r + x + _tex_size]]:
-					if nb >= 0 and nb != cid:
-						if not neighbor_votes.has(cid):
-							neighbor_votes[cid] = {}
-						var vmap: Dictionary = neighbor_votes[cid]
-						vmap[nb] = int(vmap.get(nb, 0)) + 1
+				else:
+					var vmap: Dictionary
+					if nb0 >= 0 and nb0 != cid:
+						vmap = neighbor_votes.get(cid, {})
+						vmap[nb0] = int(vmap.get(nb0, 0)) + 1
+						neighbor_votes[cid] = vmap
+					if nb1 >= 0 and nb1 != cid:
+						vmap = neighbor_votes.get(cid, {})
+						vmap[nb1] = int(vmap.get(nb1, 0)) + 1
+						neighbor_votes[cid] = vmap
+					if nb2 >= 0 and nb2 != cid:
+						vmap = neighbor_votes.get(cid, {})
+						vmap[nb2] = int(vmap.get(nb2, 0)) + 1
+						neighbor_votes[cid] = vmap
+					if nb3 >= 0 and nb3 != cid:
+						vmap = neighbor_votes.get(cid, {})
+						vmap[nb3] = int(vmap.get(nb3, 0)) + 1
+						neighbor_votes[cid] = vmap
 
 		if counts.size() <= 1:
 			break
@@ -406,34 +423,47 @@ func _cleanup_thin_and_tiny_chunks() -> void:
 # Smooths jagged Voronoi seam kinks and eliminates any stray disconnected sub-pockets per chunk ID
 func _smooth_and_validate_chunk_seams() -> void:
 	var total := _tex_size * _tex_size
-	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 
-	# 1. Majority-vote smoothing pass on internal seams (curves straight Voronoi edges without altering outer silhouette)
+	# 1. Majority-vote smoothing pass on internal seams (only allocates votes on actual seam pixels)
 	var smoothed := _chunk_grid.duplicate()
+	var votes: Dictionary = {}
 	for y in range(1, _tex_size - 1):
 		var r := y * _tex_size
+		var pr := r - _tex_size
+		var nr := r + _tex_size
 		for x in range(1, _tex_size - 1):
 			var idx := r + x
 			var cid: int = _chunk_grid[idx]
 			if cid < 0:
 				continue
 
-			var votes: Dictionary = {}
-			var touching_other := false
-			for dy in range(-1, 2):
-				var nr := (y + dy) * _tex_size
-				for dx in range(-1, 2):
-					var nb: int = _chunk_grid[nr + x + dx]
-					if nb >= 0:
-						votes[nb] = int(votes.get(nb, 0)) + 1
-						if nb != cid:
-							touching_other = true
-
-			if not touching_other:
+			# Fast skip: if all 8 neighbors are empty or match cid, this is not an internal seam pixel
+			var n0: int = _chunk_grid[pr + x - 1]
+			var n1: int = _chunk_grid[pr + x]
+			var n2: int = _chunk_grid[pr + x + 1]
+			var n3: int = _chunk_grid[idx - 1]
+			var n4: int = _chunk_grid[idx + 1]
+			var n5: int = _chunk_grid[nr + x - 1]
+			var n6: int = _chunk_grid[nr + x]
+			var n7: int = _chunk_grid[nr + x + 1]
+			if (n0 < 0 or n0 == cid) and (n1 < 0 or n1 == cid) and (n2 < 0 or n2 == cid) and \
+				(n3 < 0 or n3 == cid) and (n4 < 0 or n4 == cid) and (n5 < 0 or n5 == cid) and \
+				(n6 < 0 or n6 == cid) and (n7 < 0 or n7 == cid):
 				continue
 
+			votes.clear()
+			votes[cid] = 1
+			if n0 >= 0: votes[n0] = int(votes.get(n0, 0)) + 1
+			if n1 >= 0: votes[n1] = int(votes.get(n1, 0)) + 1
+			if n2 >= 0: votes[n2] = int(votes.get(n2, 0)) + 1
+			if n3 >= 0: votes[n3] = int(votes.get(n3, 0)) + 1
+			if n4 >= 0: votes[n4] = int(votes.get(n4, 0)) + 1
+			if n5 >= 0: votes[n5] = int(votes.get(n5, 0)) + 1
+			if n6 >= 0: votes[n6] = int(votes.get(n6, 0)) + 1
+			if n7 >= 0: votes[n7] = int(votes.get(n7, 0)) + 1
+
 			var best_cid: int = cid
-			var best_cnt: int = int(votes.get(cid, 0))
+			var best_cnt: int = int(votes[cid])
 			for k_var in votes.keys():
 				var k_cid: int = k_var
 				var cnt: int = votes[k_cid]
@@ -443,43 +473,62 @@ func _smooth_and_validate_chunk_seams() -> void:
 			smoothed[idx] = best_cid
 	_chunk_grid = smoothed
 
-	# 2. Per-chunk connectivity check: if Perlin curving pinched off a stray pocket of a chunk, merge it into its neighbor
-	var active_ids := _get_unique_chunk_ids()
-	for target_cid in active_ids:
-		var visited := PackedByteArray()
-		visited.resize(total)
-		var components: Array[Array] = []
+	# 2. Single-pass connectivity check across all chunks at once (O(N) instead of O(chunks * N))
+	var visited := PackedByteArray()
+	visited.resize(total)
+	var comps_by_cid: Dictionary = {} # cid -> Array[Array[int]]
+	var q: Array[int] = []
 
-		for idx in range(total):
-			if _chunk_grid[idx] != target_cid or visited[idx] == 1:
-				continue
-			var comp: Array[int] = []
-			var q: Array[int] = [idx]
-			visited[idx] = 1
-			var head := 0
-			while head < q.size():
-				var cur: int = q[head]
-				head += 1
-				comp.append(cur)
-				var cx: int = cur % _tex_size
-				var cy: int = cur / _tex_size
-				for d in dirs:
-					var nx: int = cx + d.x
-					var ny: int = cy + d.y
-					if nx >= 0 and nx < _tex_size and ny >= 0 and ny < _tex_size:
-						var nidx: int = ny * _tex_size + nx
-						if _chunk_grid[nidx] == target_cid and visited[nidx] == 0:
-							visited[nidx] = 1
-							q.append(nidx)
-			components.append(comp)
+	for idx in range(total):
+		var target_cid: int = _chunk_grid[idx]
+		if target_cid < 0 or visited[idx] == 1:
+			continue
+		var comp: Array[int] = []
+		q.clear()
+		q.append(idx)
+		visited[idx] = 1
+		var head := 0
+		while head < q.size():
+			var cur: int = q[head]
+			head += 1
+			comp.append(cur)
+			var cx: int = cur % _tex_size
+			var cy: int = cur / _tex_size
+			if cx + 1 < _tex_size:
+				var nidx := cur + 1
+				if _chunk_grid[nidx] == target_cid and visited[nidx] == 0:
+					visited[nidx] = 1
+					q.append(nidx)
+			if cx > 0:
+				var nidx := cur - 1
+				if _chunk_grid[nidx] == target_cid and visited[nidx] == 0:
+					visited[nidx] = 1
+					q.append(nidx)
+			if cy + 1 < _tex_size:
+				var nidx := cur + _tex_size
+				if _chunk_grid[nidx] == target_cid and visited[nidx] == 0:
+					visited[nidx] = 1
+					q.append(nidx)
+			if cy > 0:
+				var nidx := cur - _tex_size
+				if _chunk_grid[nidx] == target_cid and visited[nidx] == 0:
+					visited[nidx] = 1
+					q.append(nidx)
+		if not comps_by_cid.has(target_cid):
+			comps_by_cid[target_cid] = [comp]
+		else:
+			(comps_by_cid[target_cid] as Array).append(comp)
 
+	for target_cid_var in comps_by_cid.keys():
+		var target_cid: int = target_cid_var
+		var components: Array = comps_by_cid[target_cid]
 		if components.size() <= 1:
 			continue
 
 		# Keep the largest component for target_cid; reassign every stray pocket to its most common adjacent chunk
 		var keep_i := 0
 		for i in range(1, components.size()):
-			if components[i].size() > components[keep_i].size():
+			if (components[i] as Array).size() > (components[keep_i] as Array).size():
 				keep_i = i
 
 		for i in range(components.size()):
@@ -490,13 +539,18 @@ func _smooth_and_validate_chunk_seams() -> void:
 				var px: int = px_var
 				var cx: int = px % _tex_size
 				var cy: int = px / _tex_size
-				for d in dirs:
-					var nx: int = cx + d.x
-					var ny: int = cy + d.y
-					if nx >= 0 and nx < _tex_size and ny >= 0 and ny < _tex_size:
-						var nb: int = _chunk_grid[ny * _tex_size + nx]
-						if nb >= 0 and nb != target_cid:
-							nb_votes[nb] = int(nb_votes.get(nb, 0)) + 1
+				if cx + 1 < _tex_size:
+					var nb: int = _chunk_grid[px + 1]
+					if nb >= 0 and nb != target_cid: nb_votes[nb] = int(nb_votes.get(nb, 0)) + 1
+				if cx > 0:
+					var nb: int = _chunk_grid[px - 1]
+					if nb >= 0 and nb != target_cid: nb_votes[nb] = int(nb_votes.get(nb, 0)) + 1
+				if cy + 1 < _tex_size:
+					var nb: int = _chunk_grid[px + _tex_size]
+					if nb >= 0 and nb != target_cid: nb_votes[nb] = int(nb_votes.get(nb, 0)) + 1
+				if cy > 0:
+					var nb: int = _chunk_grid[px - _tex_size]
+					if nb >= 0 and nb != target_cid: nb_votes[nb] = int(nb_votes.get(nb, 0)) + 1
 
 			var replacement: int = -1
 			var best_v := -1
@@ -614,13 +668,18 @@ func _run_wfc_regional_collapse(rng: RandomNumberGenerator) -> void:
 	for y in range(1, _tex_size - 1):
 		var r := y * _tex_size
 		for x in range(1, _tex_size - 1):
-			var a := _chunk_grid[r + x]
+			var idx := r + x
+			var a := _chunk_grid[idx]
 			if a < 0:
 				continue
-			for b in [_chunk_grid[r + x + 1], _chunk_grid[r + x + _tex_size]]:
-				if b >= 0 and b != a:
-					(adj[a] as Dictionary)[b] = true
-					(adj[b] as Dictionary)[a] = true
+			var b_r := _chunk_grid[idx + 1]
+			if b_r >= 0 and b_r != a:
+				(adj[a] as Dictionary)[b_r] = true
+				(adj[b_r] as Dictionary)[a] = true
+			var b_d := _chunk_grid[idx + _tex_size]
+			if b_d >= 0 and b_d != a:
+				(adj[a] as Dictionary)[b_d] = true
+				(adj[b_d] as Dictionary)[a] = true
 
 	var num_regions := 3 if cids.size() >= 6 else 2
 	var domains: Dictionary = {} # cid -> Array[int] of allowed region IDs
@@ -632,6 +691,8 @@ func _run_wfc_regional_collapse(rng: RandomNumberGenerator) -> void:
 		domains[cid] = dom
 
 	# Seed 1 well-separated chunk per geological region to anchor contiguous plates
+	var centroids := _compute_all_chunk_centroids_px()
+	var fallback_center := Vector2(_tex_size * 0.5, _tex_size * 0.5)
 	var seed_chunks: Array[int] = []
 	var shuffled := cids.duplicate()
 	shuffled.shuffle()
@@ -644,10 +705,10 @@ func _run_wfc_regional_collapse(rng: RandomNumberGenerator) -> void:
 			for cand in shuffled:
 				if collapsed.has(cand):
 					continue
-				var cpos := _compute_chunk_centroid_px(cand)
+				var cpos: Vector2 = centroids.get(cand, fallback_center)
 				var min_d := INF
 				for sc in seed_chunks:
-					min_d = minf(min_d, cpos.distance_to(_compute_chunk_centroid_px(sc)))
+					min_d = minf(min_d, cpos.distance_squared_to(centroids.get(sc, fallback_center)))
 				if min_d > best_d:
 					best_d = min_d
 					pick = cand
@@ -861,6 +922,7 @@ func _rebuild_visuals_and_colliders() -> void:
 	])
 
 
+	_rebuild_base_crack_bytes()
 	_update_crack_texture()
 	_rebuild_compound_colliders()
 	
@@ -963,11 +1025,18 @@ func _bake_shape_normal_texture() -> ImageTexture:
 				var sx := nx_arr[idx] * 4.0
 				var sy := ny_arr[idx] * 4.0
 				var sw := 4.0
-				for nb in [idx - 1, idx + 1, idx - _tex_size, idx + _tex_size]:
-					if _chunk_grid[nb] >= 0:
-						sx += nx_arr[nb] * 1.5
-						sy += ny_arr[nb] * 1.5
-						sw += 1.5
+				var nb := idx - 1
+				if _chunk_grid[nb] >= 0:
+					sx += nx_arr[nb] * 1.5; sy += ny_arr[nb] * 1.5; sw += 1.5
+				nb = idx + 1
+				if _chunk_grid[nb] >= 0:
+					sx += nx_arr[nb] * 1.5; sy += ny_arr[nb] * 1.5; sw += 1.5
+				nb = idx - _tex_size
+				if _chunk_grid[nb] >= 0:
+					sx += nx_arr[nb] * 1.5; sy += ny_arr[nb] * 1.5; sw += 1.5
+				nb = idx + _tex_size
+				if _chunk_grid[nb] >= 0:
+					sx += nx_arr[nb] * 1.5; sy += ny_arr[nb] * 1.5; sw += 1.5
 				tmp_x[idx] = sx / sw
 				tmp_y[idx] = sy / sw
 		var swx := nx_arr; nx_arr = tmp_x; tmp_x = swx
@@ -997,22 +1066,26 @@ func _bake_shape_normal_texture() -> ImageTexture:
 #   G = crack-wall normal X (0..1 mapped to -1..+1)
 #   B = crack-wall normal Y (0..1 mapped to -1..+1)
 #   A = persistent per-chunk albedo bias (0.5 = neutral)
-func _update_crack_texture() -> void:
+func _rebuild_base_crack_bytes() -> void:
 	var total := _tex_size * _tex_size
-	var bytes := PackedByteArray()
-	bytes.resize(total * 4)
-
-	# Initialize intact pixels with neutral wall normal and persistent chunk albedo bias
+	_base_crack_tex_size = _tex_size
+	_base_crack_bytes.resize(total * 4)
 	for i in range(total):
 		var bo := i * 4
 		var cid := _chunk_grid[i]
 		var bias := 0.0
 		if cid >= 0 and _chunks.has(cid):
 			bias = float((_chunks[cid] as Dictionary)["albedo_bias"])
-		bytes[bo] = 0
-		bytes[bo + 1] = 128
-		bytes[bo + 2] = 128
-		bytes[bo + 3] = clampi(int(round((bias + 0.5) * 255.0)), 0, 255)
+		_base_crack_bytes[bo] = 0
+		_base_crack_bytes[bo + 1] = 128
+		_base_crack_bytes[bo + 2] = 128
+		_base_crack_bytes[bo + 3] = clampi(int(round((bias + 0.5) * 255.0)), 0, 255)
+
+
+func _update_crack_texture() -> void:
+	if _base_crack_tex_size != _tex_size or _base_crack_bytes.size() != _tex_size * _tex_size * 4:
+		_rebuild_base_crack_bytes()
+	var bytes := _base_crack_bytes.duplicate()
 
 	# Paint ONLY damaged edges, growing pixel-by-pixel according to each edge's damage (0..1)
 	for key_var in _edges.keys():
@@ -1523,12 +1596,13 @@ func _spawn_detached_region(
 	spawn_rot: float,
 	outward_dir: Vector2
 ) -> void:
-	var asteroid_scene := load(scene_file_path) as PackedScene
-	if asteroid_scene == null:
+	if _cached_asteroid_scene == null:
+		_cached_asteroid_scene = load(scene_file_path) as PackedScene
+	if _cached_asteroid_scene == null:
 		push_error("Could not load asteroid scene!")
 		return
 
-	var piece := asteroid_scene.instantiate() as Asteroid
+	var piece := _cached_asteroid_scene.instantiate() as Asteroid
 	if piece == null:
 		return
 
@@ -1558,8 +1632,6 @@ func _spawn_detached_region(
 			piece.remove_collision_exception_with(self)
 	)
 
-	piece.global_position = spawn_pos
-	piece.global_rotation = spawn_rot
 	piece.global_position = spawn_pos
 	piece.global_rotation = spawn_rot
 	piece.linear_velocity = linear_velocity
@@ -1703,6 +1775,23 @@ func _count_chunks_area(cids: Array) -> int:
 		if s.has(cid):
 			count += 1
 	return count
+
+
+func _compute_all_chunk_centroids_px() -> Dictionary:
+	var sums: Dictionary = {}
+	var counts: Dictionary = {}
+	for y in range(_tex_size):
+		var r := y * _tex_size
+		for x in range(_tex_size):
+			var cid := _chunk_grid[r + x]
+			if cid >= 0:
+				sums[cid] = (sums.get(cid, Vector2.ZERO) as Vector2) + Vector2(x, y)
+				counts[cid] = int(counts.get(cid, 0)) + 1
+	var out: Dictionary = {}
+	for cid_var in counts.keys():
+		var cid: int = cid_var
+		out[cid] = (sums[cid] as Vector2) / float(counts[cid])
+	return out
 
 
 func _compute_chunk_centroid_px(target_cid: int) -> Vector2:

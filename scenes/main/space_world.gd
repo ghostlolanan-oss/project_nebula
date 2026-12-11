@@ -31,7 +31,7 @@ func _register_sectors_with_background(sectors: Array) -> void:
 @onready var player_ship: CharacterBody2D = $PlayerShip
 @onready var minimap: TextureRect = $HUD/MinimapDisplay
 
-const ASTEROID_SCENE = preload("res://Asteroid.tscn")
+const ASTEROID_SCENE = preload("res://asteroid.tscn")
 const CELESTIAL_BODY_SCENE = preload("res://scenes/celestial_body.tscn")
 const MARKER_BODY := {
 	"yellow_star_system": "yellow_star",
@@ -56,7 +56,7 @@ const GALAXY_MARKER_SIZE: float = 6000.0
 @export var system_cache_limit: int = 24
 
 @export_group("Celestial Controls")
-@export var live_sync_celestial_controls: bool = true
+@export var live_sync_celestial_controls: bool = false
 @export var show_world_constellation_lines: bool = true
 @export var world_constellation_color: Color = Color(0.24, 0.72, 0.62, 0.16)
 @export var world_constellation_dash_len: float = 140.0
@@ -163,7 +163,9 @@ func _process(delta: float) -> void:
 			var fp := UniverseGenerator.get_settings_fingerprint()
 			if fp != _last_celestial_fingerprint:
 				_last_celestial_fingerprint = fp
+				UniverseGenerator.invalidate_body_config_cache()
 				refresh_live_celestial_bodies()
+		_refresh_nearest_star()
 		_sync_constellation_line_visibility()
 		_mark_nearby_systems_discovered()
 		_update_streaming()
@@ -340,21 +342,23 @@ func _spawn_galaxy_markers(systems: Array, core: Dictionary) -> void:
 	var gate_vis_scale := float(gate_cfg["visual_scale"])
 	var gate_enabled := bool(gate_cfg["render_enabled"])
 
+	var jump_gate_tex: Texture2D = null
 	for system in systems:
+		if system["type"] != "jump_gate":
+			continue
+		if jump_gate_tex == null:
+			jump_gate_tex = _get_marker_texture("jump_gate")
 		var marker := Node2D.new()
-		marker.name = system["type"] + "_" + str(system["system_seed"])
+		marker.name = "jump_gate_" + str(system["system_seed"])
 		marker.position = system["world_pos"]
 		marker.z_index = -10
 
 		var sprite := Sprite2D.new()
-		sprite.texture = _get_marker_texture(system["type"])
+		sprite.texture = jump_gate_tex
 		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		if system["type"] == "jump_gate":
-			sprite.scale = Vector2.ONE * ((gate_size * gate_vis_scale) / 8.0)
-			sprite.visible = gate_enabled
-			_jump_gate_markers.append(sprite)
-		else:
-			sprite.scale = Vector2.ONE * (GALAXY_MARKER_SIZE / 8.0)
+		sprite.scale = Vector2.ONE * ((gate_size * gate_vis_scale) / 8.0)
+		sprite.visible = gate_enabled
+		_jump_gate_markers.append(sprite)
 
 		marker.add_child(sprite)
 		galaxy_container.add_child(marker)
@@ -435,18 +439,21 @@ func _update_streaming() -> void:
 	var load_radius := _stream_radius()
 	var unload_radius := load_radius * unload_margin
 
+	var sys_unload_limit := UniverseGenerator.SYSTEM_RADIUS + unload_radius
+	var sys_unload_limit_sq := sys_unload_limit * sys_unload_limit
+
 	for record in system_records:
 		var system_seed: int = record["system_seed"]
 		var sys_pos: Vector2 = record["world_pos"]
 
-		if player_pos.distance_to(sys_pos) > UniverseGenerator.SYSTEM_RADIUS + unload_radius:
+		if player_pos.distance_squared_to(sys_pos) > sys_unload_limit_sq:
 			if live_bodies.has(system_seed):
 				_release_system(system_seed)
 			continue
 
 		var data := _get_system_data(record)
 		var bodies: Array = data["bodies"]
-		var positions := UniverseGenerator.get_body_positions(bodies)
+		var positions: PackedVector2Array = data.get("positions", UniverseGenerator.get_body_positions(bodies))
 
 		for body in bodies:
 			var index: int = body["index"]
@@ -493,16 +500,24 @@ func _get_system_root(record: Dictionary) -> Node2D:
 	return root
 
 
+class _ConstellationLineDrawer extends Node2D:
+	var segments: PackedVector2Array = PackedVector2Array()
+	var line_color: Color = Color(0.50, 0.72, 0.96, 0.16)
+	var line_width: float = 4.0
+
+	func _draw() -> void:
+		if segments.size() >= 2:
+			draw_multiline(segments, line_color, line_width, false)
+
+
 func _build_constellation_line_node(data: Dictionary) -> Node2D:
 	var edges: Array = data.get("constellation_edges", [])
 	if edges.is_empty():
 		return null
 
 	var bodies: Array = data["bodies"]
-	var positions := UniverseGenerator.get_body_positions(bodies)
-	var holder := Node2D.new()
-	holder.name = "ConstellationLines"
-	holder.z_index = -9
+	var positions: PackedVector2Array = data.get("positions", UniverseGenerator.get_body_positions(bodies))
+	var segments := PackedVector2Array()
 
 	var seg_step := maxf(world_constellation_dash_len + world_constellation_gap_len, 40.0)
 	var dash_len := maxf(world_constellation_dash_len, 16.0)
@@ -527,15 +542,19 @@ func _build_constellation_line_node(data: Dictionary) -> Node2D:
 		var d := start_d
 		while d < end_d:
 			var seg_end := minf(d + dash_len, end_d)
-			var line := Line2D.new()
-			line.width = 4.0
-			line.default_color = world_constellation_color
-			line.antialiased = false
-			line.add_point(a + dir * d)
-			line.add_point(a + dir * seg_end)
-			holder.add_child(line)
+			segments.append(a + dir * d)
+			segments.append(a + dir * seg_end)
 			d += seg_step
 
+	if segments.is_empty():
+		return null
+
+	var holder := _ConstellationLineDrawer.new()
+	holder.name = "ConstellationLines"
+	holder.z_index = -9
+	holder.segments = segments
+	holder.line_color = world_constellation_color
+	holder.line_width = 4.0
 	return holder
 
 
@@ -767,8 +786,6 @@ func _refresh_nearest_star() -> void:
 func _update_star_light() -> void:
 	if _star_light == null or player_ship == null:
 		return
-
-	_refresh_nearest_star()
 
 	var to_star := _active_star_pos - player_ship.global_position
 	var dist := to_star.length()

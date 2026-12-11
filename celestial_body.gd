@@ -186,6 +186,8 @@ var _world_size: float = 600.0
 var _anim_speed_mult: float = 1.0
 var _time: float = 0.0
 var _built: bool = false
+var _on_screen: bool = true
+var _vis_notifier: VisibleOnScreenNotifier2D = null
 
 
 func _ready() -> void:
@@ -326,6 +328,8 @@ func setup(body: Dictionary, dir_to_star: Vector2) -> void:
 			_anim.append([mat, mult])
 
 	_built = true
+	_update_visibility_notifier(visual_scale, effect_layer_scale)
+	_sync_visibility_and_process()
 
 
 # Live-update render and scaling settings without recreating sprites or changing seeds.
@@ -361,6 +365,46 @@ func apply_render_config(cfg: Dictionary, new_world_size: float = -1.0) -> void:
 		mat.set_shader_parameter("pixels", maxf(roundf(resolution_px * effective_layer_scale), 16.0))
 		if bool(rec["has_dither"]):
 			mat.set_shader_parameter("should_dither", bool(rec["default_dither"]) and dither_enabled)
+
+	_update_visibility_notifier(visual_scale, effect_layer_scale)
+	_sync_visibility_and_process()
+
+
+func _update_visibility_notifier(visual_scale: float, effect_layer_scale: float) -> void:
+	var max_scale := 1.0
+	for rec in _layer_records:
+		var base_s: float = float(rec["base_layer_scale"])
+		var eff_s: float = base_s * effect_layer_scale if base_s > 1.0 else base_s
+		if eff_s > max_scale:
+			max_scale = eff_s
+	var half_extent := _world_size * visual_scale * max_scale * 0.6
+	if _vis_notifier == null or not is_instance_valid(_vis_notifier):
+		_vis_notifier = VisibleOnScreenNotifier2D.new()
+		_vis_notifier.name = "VisibilityNotifier"
+		add_child(_vis_notifier)
+		_vis_notifier.screen_entered.connect(_on_screen_entered)
+		_vis_notifier.screen_exited.connect(_on_screen_exited)
+	_vis_notifier.rect = Rect2(-half_extent, -half_extent, half_extent * 2.0, half_extent * 2.0)
+	_on_screen = _vis_notifier.is_on_screen()
+
+
+func _on_screen_entered() -> void:
+	_on_screen = true
+	_sync_visibility_and_process()
+
+
+func _on_screen_exited() -> void:
+	_on_screen = false
+	_sync_visibility_and_process()
+
+
+func _sync_visibility_and_process() -> void:
+	for rec in _layer_records:
+		var sprite := rec["sprite"] as Sprite2D
+		if sprite != null and is_instance_valid(sprite):
+			sprite.visible = _on_screen
+	var should_process := visible and _on_screen and not _anim.is_empty() and not is_zero_approx(_anim_speed_mult)
+	set_process(should_process)
 
 
 # Call this as the body orbits so its day/night side keeps facing the star.

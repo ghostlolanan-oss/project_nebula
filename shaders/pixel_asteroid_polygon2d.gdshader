@@ -131,9 +131,12 @@ float rock_hills(vec2 p, float s) {
 }
 
 vec3 eval_craters_uv(vec2 pat_pos, float s, float edge_height) {
+	if (crater_chance <= 0.001 || edge_height <= 0.16) {
+		return vec3(0.0);
+	}
 	float c_size = max(crater_cell_size, 18.0);
 	mat2 c_rot = rot2d(s * 1.83 + 0.55);
-	mat2 c_rot_inv = rot2d(-(s * 1.83 + 0.55));
+	mat2 c_rot_inv = transpose(c_rot);
 
 	vec2 p = c_rot * (pat_pos / c_size);
 	vec2 n = floor(p);
@@ -387,9 +390,12 @@ void fragment() {
 		float edge_height = shape_data.b;
 
 		float h_c = rock_hills(pat_pos * hill_scale, seed);
-		float h_x = rock_hills((pat_pos + vec2(texel_world, 0.0)) * hill_scale, seed);
-		float h_y = rock_hills((pat_pos + vec2(0.0, texel_world)) * hill_scale, seed);
-		vec2 hill_n = -vec2(h_x - h_c, h_y - h_c) * (hill_bump * 10.0);
+		vec2 hill_n = vec2(0.0);
+		if (hill_bump > 0.0001) {
+			float h_x = rock_hills((pat_pos + vec2(texel_world, 0.0)) * hill_scale, seed);
+			float h_y = rock_hills((pat_pos + vec2(0.0, texel_world)) * hill_scale, seed);
+			hill_n = -vec2(h_x - h_c, h_y - h_c) * (hill_bump * 10.0);
+		}
 
 		vec3 crater = eval_craters_uv(pat_pos, seed, edge_height);
 

@@ -24,9 +24,9 @@ shape = SubResource("CircleShape2D_fpfgm")
 
 [node name="Camera2D" type="Camera2D" parent="." unique_id=416073162]
 position_smoothing_enabled = true
-position_smoothing_speed = 1.0
+position_smoothing_speed = 10.0
 rotation_smoothing_enabled = true
-rotation_smoothing_speed = 1.0
+rotation_smoothing_speed = 10.0
 
 [node name="TetherCollector" type="Node2D" parent="." unique_id=172858816]
 script = ExtResource("3_fslwh")

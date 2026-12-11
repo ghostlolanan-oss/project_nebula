@@ -3,8 +3,6 @@ extends Node
 # =====================================================================
 #  WORLD SCALE  -  the single source of truth. Everything is in WORLD UNITS.
 # =====================================================================
-const BLUEPRINT_SIZE: int = 640
-
 # Default world units per BODY_SIZE step. A size-2 planet is 2 * 600 = 1200 units wide.
 const BODY_UNIT: float = 600.0
 
@@ -13,7 +11,6 @@ const SYSTEM_RADIUS: float = 28000.0
 
 # Minimum distance between neighboring sector centers (> 2.25 * SYSTEM_RADIUS -> zero system overlap).
 const SECTOR_MIN_SEP: float = 66000.0
-const GALAXY_SCALE: float = 2400.0 # Kept for backwards compatibility
 
 enum GalaxyStructure {
 	AUTO,
@@ -281,26 +278,30 @@ func get_galaxy_seed(galaxy_index: int) -> int:
 	return hash([master_seed, "galaxy", galaxy_index])
 
 
-func get_system_seed(galaxy_seed: int, grid_pos: Vector2i) -> int:
-	return hash([galaxy_seed, "system", grid_pos.x, grid_pos.y])
-
-
-func get_body_seed(system_seed: int, grid_pos: Vector2i) -> int:
-	return hash([system_seed, "body", grid_pos.x, grid_pos.y])
-
-
 func get_orbit_body_seed(system_seed: int, body_index: int) -> int:
 	return hash([system_seed, "orbit_body", body_index])
 
 
 # --------------------------------------------------
-# CELESTIAL RENDER & SCALING CONFIG API
+# CELESTIAL RENDER & SCALING CONFIG API (CACHED)
 # --------------------------------------------------
+
+var _diameter_cache: Dictionary = {}
+var _render_config_cache: Dictionary = {}
+var _visual_extent_cache: Dictionary = {}
+
+
+func invalidate_body_config_cache() -> void:
+	_diameter_cache.clear()
+	_render_config_cache.clear()
+	_visual_extent_cache.clear()
+
 
 func set_body_override(body_type: String, overrides: Dictionary) -> void:
 	if not _runtime_overrides.has(body_type):
 		_runtime_overrides[body_type] = {}
 	(_runtime_overrides[body_type] as Dictionary).merge(overrides, true)
+	invalidate_body_config_cache()
 
 
 func clear_body_overrides(body_type: String = "") -> void:
@@ -308,9 +309,12 @@ func clear_body_overrides(body_type: String = "") -> void:
 		_runtime_overrides.clear()
 	else:
 		_runtime_overrides.erase(body_type)
+	invalidate_body_config_cache()
 
 
 func get_body_world_diameter(body_type: String) -> float:
+	if _diameter_cache.has(body_type):
+		return float(_diameter_cache[body_type])
 	var base_steps: float = float(BODY_SIZE.get(body_type, 2))
 	var cat := _get_category_controls(body_type)
 	var per := _get_type_controls(body_type)
@@ -319,10 +323,14 @@ func get_body_world_diameter(body_type: String) -> float:
 		* maxf(float(cat["world_scale"]), 0.05)
 		* maxf(float(per["world_scale"]), 0.05)
 	)
-	return maxf(base_steps * maxf(body_unit, 10.0) * world_scale, 32.0)
+	var result := maxf(base_steps * maxf(body_unit, 10.0) * world_scale, 32.0)
+	_diameter_cache[body_type] = result
+	return result
 
 
 func get_body_render_config(body_type: String) -> Dictionary:
+	if _render_config_cache.has(body_type):
+		return (_render_config_cache[body_type] as Dictionary).duplicate()
 	var cat := _get_category_controls(body_type)
 	var per := _get_type_controls(body_type)
 
@@ -357,17 +365,22 @@ func get_body_render_config(body_type: String) -> Dictionary:
 	if _runtime_overrides.has(body_type):
 		cfg.merge(_runtime_overrides[body_type], true)
 
-	return cfg
+	_render_config_cache[body_type] = cfg
+	return cfg.duplicate()
 
 
 func get_body_visual_extent_radius(body_type: String) -> float:
+	if _visual_extent_cache.has(body_type):
+		return float(_visual_extent_cache[body_type])
 	var cfg := get_body_render_config(body_type)
 	var base_r: float = get_body_world_diameter(body_type) * 0.5
 	var vis_scale: float = maxf(float(cfg["visual_scale"]), 0.05)
 	var max_layer: float = float(BODY_MAX_LAYER_SCALE.get(body_type, 1.0))
 	if max_layer > 1.0:
 		max_layer *= maxf(float(cfg["effect_layer_scale"]), 0.1)
-	return base_r * vis_scale * maxf(1.0, max_layer)
+	var result := base_r * vis_scale * maxf(1.0, max_layer)
+	_visual_extent_cache[body_type] = result
+	return result
 
 
 func get_settings_fingerprint() -> int:
@@ -613,8 +626,10 @@ func generate_system_data(system_seed: int, system_type: String = "yellow_star_s
 		_:
 			_build_planetary_system(rng, bodies, constellation_edges, system_seed, "yellow_star")
 
+	var positions := get_body_positions(bodies)
 	return {
 		"bodies": bodies,
+		"positions": positions,
 		"constellation_edges": constellation_edges,
 		"system_type": system_type,
 		"radius": SYSTEM_RADIUS,
@@ -1105,33 +1120,41 @@ func _build_minimal_hyperlanes(sectors: Array[Dictionary], rng: RandomNumberGene
 	in_tree.resize(n)
 	in_tree[0] = 1
 
+	var min_dist_sq := PackedFloat32Array()
+	var parent_node := PackedInt32Array()
+	min_dist_sq.resize(n)
+	parent_node.resize(n)
+	var p0: Vector2 = sectors[0]["world_pos"]
+	for i in range(n):
+		min_dist_sq[i] = p0.distance_squared_to(sectors[i]["world_pos"])
+		parent_node[i] = 0
+
 	var edge_set: Dictionary = {}
 
-	# Prim's Minimum Spanning Tree across star positions for a clean connected star-chart backbone
+	# O(N^2) Prim's Minimum Spanning Tree across star positions for a clean connected star-chart backbone
 	for _step in range(n - 1):
-		var best_u := -1
 		var best_v := -1
 		var best_d_sq := INF
+		for v in range(1, n):
+			if in_tree[v] == 0 and min_dist_sq[v] < best_d_sq:
+				best_d_sq = min_dist_sq[v]
+				best_v = v
 
-		for u in range(n):
-			if in_tree[u] == 0:
-				continue
-			var pu: Vector2 = sectors[u]["world_pos"]
-			for v in range(n):
-				if in_tree[v] == 1:
-					continue
-				var d_sq := pu.distance_squared_to(sectors[v]["world_pos"])
-				if d_sq < best_d_sq:
-					best_d_sq = d_sq
-					best_u = u
-					best_v = v
-
-		if best_u < 0 or best_v < 0:
+		if best_v < 0:
 			break
+		var best_u: int = parent_node[best_v]
 		in_tree[best_v] = 1
 		var key := Vector2i(mini(best_u, best_v), maxi(best_u, best_v))
 		edge_set[key] = true
 		edges.append(key)
+
+		var pv: Vector2 = sectors[best_v]["world_pos"]
+		for w in range(1, n):
+			if in_tree[w] == 0:
+				var d_sq := pv.distance_squared_to(sectors[w]["world_pos"])
+				if d_sq < min_dist_sq[w]:
+					min_dist_sq[w] = d_sq
+					parent_node[w] = best_v
 
 	# Add a few short neighbor loops (~12% of Voronoi edges) so routes feel organic, not purely tree-like
 	var max_loop_sq := (SECTOR_MIN_SEP * 1.45) * (SECTOR_MIN_SEP * 1.45)
