@@ -37,6 +37,7 @@ texture_filter = 1
 offset_right = 40.0
 offset_bottom = 40.0
 script = ExtResource("4_5skwe")
+holo_planet_orbit_speed = 0.205
 
 [node name="InventoryUI" type="Control" parent="HUD" unique_id=1820626954]
 layout_mode = 3

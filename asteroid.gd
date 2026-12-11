@@ -36,18 +36,23 @@ enum ClusterShape {
 @onready var base_collision_shape: CollisionShape2D = $CollisionShape2D
 
 static var _default_ramp: GradientTexture1D
+static var _default_physics_material: PhysicsMaterial
+static var _cached_asteroid_scene: PackedScene
 
 var asteroid_seed: int = 0
 var star_world_pos: Vector2 = Vector2.ZERO
 var is_destroying: bool = false
 
-# Inherited state when spawned as a broken-off regional piece (guarantees 1:1 visual consistency)
+# Inherited state when spawned as a broken-off regional piece (guarantees 1:1 visual consistency
+# without re-running normal baking, seam extraction, or convex hull generation)
 var inherited_from_parent: bool = false
 var pattern_origin_offset: Vector2 = Vector2.ZERO
 var _inherited_grid_size: int = 0
 var _inherited_chunk_grid: PackedInt32Array = PackedInt32Array()
-var _inherited_chunks: Dictionary = {} # chunk_id -> Dictionary(facet_normal, albedo_bias, region_id, active)
-var _inherited_edges: Dictionary = {}  # edge_key -> Dictionary(a, b, bond_strength, damage, severed, hit_end)
+var _inherited_chunks: Dictionary = {}        # chunk_id -> Dictionary(facet_normal, albedo_bias, region_id, active)
+var _inherited_edges: Dictionary = {}         # edge_key -> full seam Dictionary (with shifted samples)
+var _inherited_shape_bytes: PackedByteArray = PackedByteArray()
+var _inherited_chunk_hulls: Dictionary = {}   # chunk_id -> PackedVector2Array (already shifted to child local space)
 
 # Runtime asteroid state
 var _mat: ShaderMaterial
@@ -58,12 +63,17 @@ var _max_health: float = 36.0
 var _chunk_grid: PackedInt32Array = PackedInt32Array() # -1 = empty, >=0 = chunk_id
 var _chunks: Dictionary = {}                           # chunk_id -> metadata
 var _edges: Dictionary = {}                            # "a_b" -> seam metadata & ordered pixels
-static var _default_physics_material: PhysicsMaterial
-static var _cached_asteroid_scene: PackedScene
+var _chunk_hulls: Dictionary = {}                      # chunk_id -> PackedVector2Array (cached convex hulls)
 
+# Cached GPU textures & backing buffers (avoids per-hit/per-split reallocations & rebakes)
+var _shape_tex: ImageTexture
+var _shape_bytes: PackedByteArray = PackedByteArray()
 var _crack_tex: ImageTexture
+var _crack_img: Image
 var _base_crack_bytes: PackedByteArray = PackedByteArray()
 var _base_crack_tex_size: int = 0
+var _crack_dirty: bool = false
+
 var _extra_colliders: Array[CollisionShape2D] = []
 
 
@@ -92,6 +102,7 @@ func _ready() -> void:
 
 	_setup_unique_material()
 	generate_asteroid()
+
 
 func _setup_unique_material() -> void:
 	var src_mat := polygon.material as ShaderMaterial
@@ -138,17 +149,31 @@ func generate_asteroid() -> void:
 	_tex_size = maxi(8, int(round(float(size_tier) / float(art_pixel_size))))
 	_max_health = maxf(health, 1.0)
 
+	var reused_shape := false
 	if inherited_from_parent and not _inherited_chunk_grid.is_empty():
 		_tex_size = _inherited_grid_size
-		_chunk_grid = _inherited_chunk_grid.duplicate()
-		_chunks = _inherited_chunks.duplicate(true)
-		_extract_seams_from_grid(rng, _inherited_edges)
+		_chunk_grid = _inherited_chunk_grid
+		_chunks = _inherited_chunks
+
+		# Reuse pre-shifted seams from parent whenever available (skips full-grid seam extraction + PCA)
+		if _edges_have_samples(_inherited_edges):
+			_edges = _inherited_edges
+		else:
+			_extract_seams_from_grid(rng, _inherited_edges)
+
+		if not _inherited_chunk_hulls.is_empty():
+			_chunk_hulls = _inherited_chunk_hulls
+
+		if _inherited_shape_bytes.size() == _tex_size * _tex_size * 4:
+			_shape_bytes = _inherited_shape_bytes
+			reused_shape = true
 	else:
 		_generate_fresh_chunk_cluster(rng)
 		_run_wfc_regional_collapse(rng)
 		_extract_seams_from_grid(rng, {})
+		_chunk_hulls.clear()
 
-	_rebuild_visuals_and_colliders()
+	_rebuild_visuals_and_colliders(reused_shape)
 
 	var spin_dir := -1.0 if rng.randf() < 0.5 else 1.0
 	angular_velocity = spin_dir * rng.randf_range(min_spin_speed, max_spin_speed)
@@ -160,6 +185,15 @@ func generate_asteroid() -> void:
 		_mat.set_shader_parameter(&"pattern_origin_offset", pattern_origin_offset)
 		_mat.set_shader_parameter(&"art_pixel_world", float(art_pixel_size))
 	update_star_light(star_world_pos)
+
+
+func _edges_have_samples(edges_dict: Dictionary) -> bool:
+	if edges_dict.is_empty():
+		return _chunks.size() <= 1
+	for k_var in edges_dict.keys():
+		var e: Dictionary = edges_dict[k_var]
+		return e.has("samples")
+	return false
 
 
 func _generate_fresh_chunk_cluster(rng: RandomNumberGenerator) -> void:
@@ -186,24 +220,25 @@ func _generate_fresh_chunk_cluster(rng: RandomNumberGenerator) -> void:
 		site_radii.append(float(_tex_size) * 0.34)
 	else:
 		var min_spacing := maxf(float(_tex_size) * 0.18, 4.5)
+		var min_spacing_sq := min_spacing * min_spacing
 		var base_lobe_r := clampf(float(_tex_size) / sqrt(float(desired_chunks)) * 0.44, 4.5, float(_tex_size) * 0.24)
+		var max_cluster_d_sq := (base_lobe_r * 1.65) * (base_lobe_r * 1.65)
 
-		for attempt in range(320):
+		for _attempt in range(320):
 			if sites.size() >= desired_chunks:
 				break
 			var candidate := _sample_cluster_point(rng, shape_type, max_r).rotated(orient) + center
 			var ok := true
+			var min_d2 := INF
 			for existing in sites:
-				if candidate.distance_to(existing) < min_spacing:
+				var d2 := candidate.distance_squared_to(existing)
+				if d2 < min_spacing_sq:
 					ok = false
 					break
-			# Keep new site near the existing cluster so chunks stay solidly connected
-			if ok and not sites.is_empty():
-				var min_d := INF
-				for existing in sites:
-					min_d = minf(min_d, candidate.distance_to(existing))
-				if min_d > base_lobe_r * 1.65:
-					ok = false
+				if d2 < min_d2:
+					min_d2 = d2
+			if ok and not sites.is_empty() and min_d2 > max_cluster_d_sq:
+				ok = false
 			if ok:
 				sites.append(candidate)
 				site_radii.append(base_lobe_r * rng.randf_range(0.86, 1.16))
@@ -231,34 +266,58 @@ func _generate_fresh_chunk_cluster(rng: RandomNumberGenerator) -> void:
 	_chunk_grid.resize(total)
 	_chunk_grid.fill(-1)
 
+	# Precompute site coordinates & squared falloff radii to avoid sqrt on distant lobes
+	var site_count := sites.size()
+	var sx_arr := PackedFloat32Array()
+	var sy_arr := PackedFloat32Array()
+	var inv_r_arr := PackedFloat32Array()
+	var max_r2_arr := PackedFloat32Array()
+	sx_arr.resize(site_count)
+	sy_arr.resize(site_count)
+	inv_r_arr.resize(site_count)
+	max_r2_arr.resize(site_count)
+	for i in range(site_count):
+		sx_arr[i] = sites[i].x
+		sy_arr[i] = sites[i].y
+		var eff_r := site_radii[i] * 1.48
+		inv_r_arr[i] = 1.0 / maxf(eff_r, 0.001)
+		max_r2_arr[i] = eff_r * eff_r
+
 	# 3. Rasterize lumpy curved metaball union & assign Voronoi chunk IDs
 	for y in range(2, _tex_size - 2):
 		var row_off := y * _tex_size
+		var py := float(y) + 0.5
 		for x in range(2, _tex_size - 2):
-			var p := Vector2(float(x) + 0.5, float(y) + 0.5)
+			var px := float(x) + 0.5
 
 			# Smooth metaball field of chunk lobes + Perlin noise curving
 			var field := 0.0
-			for i in range(sites.size()):
-				var d := p.distance_to(sites[i])
-				var r := site_radii[i]
-				var t := clampf(1.0 - (d / (r * 1.48)), 0.0, 1.0)
+			for i in range(site_count):
+				var dx := px - sx_arr[i]
+				var dy := py - sy_arr[i]
+				var d2 := dx * dx + dy * dy
+				if d2 >= max_r2_arr[i]:
+					continue
+				var t := 1.0 - sqrt(d2) * inv_r_arr[i]
 				field += t * t * (3.0 - 2.0 * t)
 
-			var n_val := outer_noise.get_noise_2d(p.x, p.y)
+			# Fast reject before evaluating Perlin noise (noise amplitude is at most +-0.28)
+			if field < 0.18:
+				continue
+			var n_val := outer_noise.get_noise_2d(px, py)
 			if field + n_val * 0.28 < 0.46:
 				continue
 
 			# Slightly Perlin-warped Voronoi assignment gives organic yet polyhedral chunk faces
-			var wp := p + Vector2(
-				seam_noise.get_noise_2d(p.x, p.y),
-				seam_noise.get_noise_2d(p.x + 53.7, p.y - 29.1)
-			) * 2.2
+			var wx := px + seam_noise.get_noise_2d(px, py) * 2.2
+			var wy := py + seam_noise.get_noise_2d(px + 53.7, py - 29.1) * 2.2
 
 			var best_id := 0
 			var best_d2 := INF
-			for i in range(sites.size()):
-				var d2 := wp.distance_squared_to(sites[i])
+			for i in range(site_count):
+				var dx := wx - sx_arr[i]
+				var dy := wy - sy_arr[i]
+				var d2 := dx * dx + dy * dy
 				if d2 < best_d2:
 					best_d2 = d2
 					best_id = i
@@ -272,7 +331,7 @@ func _generate_fresh_chunk_cluster(rng: RandomNumberGenerator) -> void:
 	# 5. Build persistent chunk metadata (soft 3D facet normal + subtle albedo bias)
 	_chunks.clear()
 	var centroids := _compute_all_chunk_centroids_px()
-	var active_ids := _get_unique_chunk_ids()
+	var active_ids := _scan_unique_chunk_ids()
 	for cid in active_ids:
 		var c_center: Vector2 = centroids.get(cid, center)
 		var radial := (c_center - center) / maxf(float(_tex_size) * 0.5, 1.0)
@@ -289,7 +348,6 @@ func _generate_fresh_chunk_cluster(rng: RandomNumberGenerator) -> void:
 func _sample_cluster_point(rng: RandomNumberGenerator, shape: ClusterShape, max_r: float) -> Vector2:
 	match shape:
 		ClusterShape.CONCAVE_CRESCENT:
-			# Curved C-arc leaving a genuine concave bay on one side
 			var a := rng.randf_range(-PI * 0.72, PI * 0.72)
 			var r := max_r * rng.randf_range(0.45, 0.92)
 			return Vector2(cos(a) * r - max_r * 0.25, sin(a) * r)
@@ -311,40 +369,68 @@ func _keep_largest_pixel_island() -> void:
 	var total := _tex_size * _tex_size
 	var visited := PackedByteArray()
 	visited.resize(total)
-	var best_island: Array[int] = []
-	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	var queue := PackedInt32Array()
+	queue.resize(total)
+
+	var best_island_start := -1
+	var best_island_size := 0
+	var best_island := PackedInt32Array()
 
 	for idx in range(total):
 		if _chunk_grid[idx] < 0 or visited[idx] == 1:
 			continue
-		var island: Array[int] = []
-		var queue: Array[int] = [idx]
-		visited[idx] = 1
 		var head := 0
-		while head < queue.size():
-			var cur: int = queue[head]
+		var tail := 0
+		queue[tail] = idx
+		tail += 1
+		visited[idx] = 1
+
+		while head < tail:
+			var cur := queue[head]
 			head += 1
-			island.append(cur)
-			var cx: int = cur % _tex_size
-			var cy: int = cur / _tex_size
-			for d in dirs:
-				var nx: int = cx + d.x
-				var ny: int = cy + d.y
-				if nx >= 0 and nx < _tex_size and ny >= 0 and ny < _tex_size:
-					var nidx: int = ny * _tex_size + nx
-					if _chunk_grid[nidx] >= 0 and visited[nidx] == 0:
-						visited[nidx] = 1
-						queue.append(nidx)
-		if island.size() > best_island.size():
-			best_island = island
+			var cx := cur % _tex_size
+			var cy := cur / _tex_size
+			if cx + 1 < _tex_size:
+				var n := cur + 1
+				if _chunk_grid[n] >= 0 and visited[n] == 0:
+					visited[n] = 1
+					queue[tail] = n
+					tail += 1
+			if cx > 0:
+				var n := cur - 1
+				if _chunk_grid[n] >= 0 and visited[n] == 0:
+					visited[n] = 1
+					queue[tail] = n
+					tail += 1
+			if cy + 1 < _tex_size:
+				var n := cur + _tex_size
+				if _chunk_grid[n] >= 0 and visited[n] == 0:
+					visited[n] = 1
+					queue[tail] = n
+					tail += 1
+			if cy > 0:
+				var n := cur - _tex_size
+				if _chunk_grid[n] >= 0 and visited[n] == 0:
+					visited[n] = 1
+					queue[tail] = n
+					tail += 1
+
+		if tail > best_island_size:
+			best_island_size = tail
+			best_island_start = idx
+			best_island = queue.slice(0, tail)
+
+	if best_island_start < 0:
+		return
 
 	var keep := PackedByteArray()
 	keep.resize(total)
-	for idx in best_island:
-		keep[idx] = 1
+	for i in range(best_island_size):
+		keep[best_island[i]] = 1
 	for idx in range(total):
-		if keep[idx] == 0:
+		if keep[idx] == 0 and _chunk_grid[idx] >= 0:
 			_chunk_grid[idx] = -1
+
 
 # Guarantees every chunk is solid and thick (no 2-3 pixel slivers or tiny detached pockets)
 func _cleanup_thin_and_tiny_chunks() -> void:
@@ -359,13 +445,12 @@ func _cleanup_thin_and_tiny_chunks() -> void:
 		for y in range(1, _tex_size - 1):
 			var r := y * _tex_size
 			for x in range(1, _tex_size - 1):
-				var cid := _chunk_grid[r + x]
+				var idx := r + x
+				var cid := _chunk_grid[idx]
 				if cid < 0:
 					continue
 				counts[cid] = int(counts.get(cid, 0)) + 1
 
-				# A "core" pixel has all 4 cardinal neighbors inside the SAME chunk (measures thickness >= 3px)
-				var idx := r + x
 				var nb0 := _chunk_grid[idx - 1]
 				var nb1 := _chunk_grid[idx + 1]
 				var nb2 := _chunk_grid[idx - _tex_size]
@@ -374,27 +459,23 @@ func _cleanup_thin_and_tiny_chunks() -> void:
 					core_counts[cid] = int(core_counts.get(cid, 0)) + 1
 				else:
 					var vmap: Dictionary
+					if neighbor_votes.has(cid):
+						vmap = neighbor_votes[cid]
+					else:
+						vmap = {}
+						neighbor_votes[cid] = vmap
 					if nb0 >= 0 and nb0 != cid:
-						vmap = neighbor_votes.get(cid, {})
 						vmap[nb0] = int(vmap.get(nb0, 0)) + 1
-						neighbor_votes[cid] = vmap
 					if nb1 >= 0 and nb1 != cid:
-						vmap = neighbor_votes.get(cid, {})
 						vmap[nb1] = int(vmap.get(nb1, 0)) + 1
-						neighbor_votes[cid] = vmap
 					if nb2 >= 0 and nb2 != cid:
-						vmap = neighbor_votes.get(cid, {})
 						vmap[nb2] = int(vmap.get(nb2, 0)) + 1
-						neighbor_votes[cid] = vmap
 					if nb3 >= 0 and nb3 != cid:
-						vmap = neighbor_votes.get(cid, {})
 						vmap[nb3] = int(vmap.get(nb3, 0)) + 1
-						neighbor_votes[cid] = vmap
 
 		if counts.size() <= 1:
 			break
 
-		# Find any chunk that is too small OR too thin (sliver check) and merge it into its strongest neighbor
 		var merged_any := false
 		for cid_var in counts.keys():
 			var cid: int = cid_var
@@ -420,6 +501,7 @@ func _cleanup_thin_and_tiny_chunks() -> void:
 		if not merged_any:
 			break
 
+
 # Smooths jagged Voronoi seam kinks and eliminates any stray disconnected sub-pockets per chunk ID
 func _smooth_and_validate_chunk_seams() -> void:
 	var total := _tex_size * _tex_size
@@ -437,7 +519,6 @@ func _smooth_and_validate_chunk_seams() -> void:
 			if cid < 0:
 				continue
 
-			# Fast skip: if all 8 neighbors are empty or match cid, this is not an internal seam pixel
 			var n0: int = _chunk_grid[pr + x - 1]
 			var n1: int = _chunk_grid[pr + x]
 			var n2: int = _chunk_grid[pr + x + 1]
@@ -467,53 +548,58 @@ func _smooth_and_validate_chunk_seams() -> void:
 			for k_var in votes.keys():
 				var k_cid: int = k_var
 				var cnt: int = votes[k_cid]
-				if cnt > best_cnt + 1: # Require clear majority so thin borders don't oscillate
+				if cnt > best_cnt + 1:
 					best_cnt = cnt
 					best_cid = k_cid
 			smoothed[idx] = best_cid
 	_chunk_grid = smoothed
 
-	# 2. Single-pass connectivity check across all chunks at once (O(N) instead of O(chunks * N))
+	# 2. Single-pass connectivity check across all chunks at once
 	var visited := PackedByteArray()
 	visited.resize(total)
-	var comps_by_cid: Dictionary = {} # cid -> Array[Array[int]]
-	var q: Array[int] = []
+	var comps_by_cid: Dictionary = {} # cid -> Array[PackedInt32Array]
+	var q := PackedInt32Array()
+	q.resize(total)
 
 	for idx in range(total):
 		var target_cid: int = _chunk_grid[idx]
 		if target_cid < 0 or visited[idx] == 1:
 			continue
-		var comp: Array[int] = []
-		q.clear()
-		q.append(idx)
-		visited[idx] = 1
 		var head := 0
-		while head < q.size():
+		var tail := 0
+		q[tail] = idx
+		tail += 1
+		visited[idx] = 1
+		while head < tail:
 			var cur: int = q[head]
 			head += 1
-			comp.append(cur)
 			var cx: int = cur % _tex_size
 			var cy: int = cur / _tex_size
 			if cx + 1 < _tex_size:
 				var nidx := cur + 1
 				if _chunk_grid[nidx] == target_cid and visited[nidx] == 0:
 					visited[nidx] = 1
-					q.append(nidx)
+					q[tail] = nidx
+					tail += 1
 			if cx > 0:
 				var nidx := cur - 1
 				if _chunk_grid[nidx] == target_cid and visited[nidx] == 0:
 					visited[nidx] = 1
-					q.append(nidx)
+					q[tail] = nidx
+					tail += 1
 			if cy + 1 < _tex_size:
 				var nidx := cur + _tex_size
 				if _chunk_grid[nidx] == target_cid and visited[nidx] == 0:
 					visited[nidx] = 1
-					q.append(nidx)
+					q[tail] = nidx
+					tail += 1
 			if cy > 0:
 				var nidx := cur - _tex_size
 				if _chunk_grid[nidx] == target_cid and visited[nidx] == 0:
 					visited[nidx] = 1
-					q.append(nidx)
+					q[tail] = nidx
+					tail += 1
+		var comp := q.slice(0, tail)
 		if not comps_by_cid.has(target_cid):
 			comps_by_cid[target_cid] = [comp]
 		else:
@@ -525,18 +611,17 @@ func _smooth_and_validate_chunk_seams() -> void:
 		if components.size() <= 1:
 			continue
 
-		# Keep the largest component for target_cid; reassign every stray pocket to its most common adjacent chunk
 		var keep_i := 0
 		for i in range(1, components.size()):
-			if (components[i] as Array).size() > (components[keep_i] as Array).size():
+			if (components[i] as PackedInt32Array).size() > (components[keep_i] as PackedInt32Array).size():
 				keep_i = i
 
 		for i in range(components.size()):
 			if i == keep_i:
 				continue
+			var comp: PackedInt32Array = components[i]
 			var nb_votes: Dictionary = {}
-			for px_var in components[i]:
-				var px: int = px_var
+			for px in comp:
 				var cx: int = px % _tex_size
 				var cy: int = px / _tex_size
 				if cx + 1 < _tex_size:
@@ -561,27 +646,38 @@ func _smooth_and_validate_chunk_seams() -> void:
 					best_v = v
 					replacement = nb
 
-			for px_var in components[i]:
-				_chunk_grid[int(px_var)] = replacement
+			for px in comp:
+				_chunk_grid[px] = replacement
 
 
 # Shaves sharp pointy corners/spurs along freshly broken edges and strips any disconnected stray pixels.
-# Returns the cleaned PackedInt32Array (Packed arrays are passed by value in Godot 4).
-func _round_and_clean_broken_grid(grid: PackedInt32Array, grid_size: int, passes: int = 2) -> PackedInt32Array:
+# Bounded to the active pixel bounding box + PackedInt32Array BFS for minimal split-frame latency.
+func _round_and_clean_broken_grid(
+	grid: PackedInt32Array,
+	grid_size: int,
+	passes: int = 1,
+	bx_min: int = 1,
+	by_min: int = 1,
+	bx_max: int = -1,
+	by_max: int = -1
+) -> PackedInt32Array:
 	var out := grid.duplicate()
 	var total := grid_size * grid_size
 	if out.size() != total:
 		return out
 
-	# 1. Morphological corner chamfering:
-	# - Removes 1-pixel needles/spurs (cardinal neighbors <= 1)
-	# - Rounds sharp 90-deg / acute corners (cardinal == 2 and 8-connected Moore neighbors <= 3)
-	# - Preserves smooth 45-deg curves (Moore >= 4) and flat edges (cardinal >= 3)
+	var min_x := maxi(1, bx_min)
+	var min_y := maxi(1, by_min)
+	var max_x := mini(grid_size - 2, bx_max if bx_max >= 0 else grid_size - 2)
+	var max_y := mini(grid_size - 2, by_max if by_max >= 0 else grid_size - 2)
+
+	# 1. Morphological corner chamfering within active bounds
+	var to_erode := PackedInt32Array()
 	for _p in range(passes):
-		var to_erode: Array[int] = []
-		for y in range(1, grid_size - 1):
+		to_erode.clear()
+		for y in range(min_y, max_y + 1):
 			var r := y * grid_size
-			for x in range(1, grid_size - 1):
+			for x in range(min_x, max_x + 1):
 				var idx := r + x
 				if out[idx] < 0:
 					continue
@@ -610,45 +706,83 @@ func _round_and_clean_broken_grid(grid: PackedInt32Array, grid_size: int, passes
 		for idx in to_erode:
 			out[idx] = -1
 
-	# 2. Keep only the single largest 4-connected solid island (guarantees zero stray floating artifacts)
+	# 2. Keep only the single largest 4-connected solid island (bounded BFS, zero Array allocations)
 	var visited := PackedByteArray()
 	visited.resize(total)
-	var best_island: Array[int] = []
-	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	var q := PackedInt32Array()
+	q.resize((max_x - min_x + 3) * (max_y - min_y + 3))
 
-	for idx in range(total):
-		if out[idx] < 0 or visited[idx] == 1:
-			continue
-		var island: Array[int] = []
-		var q: Array[int] = [idx]
-		visited[idx] = 1
-		var head := 0
-		while head < q.size():
-			var cur: int = q[head]
-			head += 1
-			island.append(cur)
-			var cx: int = cur % grid_size
-			var cy: int = cur / grid_size
-			for d in dirs:
-				var nx: int = cx + d.x
-				var ny: int = cy + d.y
-				if nx >= 0 and nx < grid_size and ny >= 0 and ny < grid_size:
-					var nidx: int = ny * grid_size + nx
-					if out[nidx] >= 0 and visited[nidx] == 0:
-						visited[nidx] = 1
-						q.append(nidx)
-		if island.size() > best_island.size():
-			best_island = island
+	var best_island := PackedInt32Array()
+	var best_size := 0
+	var island_count := 0
+
+	var scan_x0 := maxi(0, min_x - 1)
+	var scan_y0 := maxi(0, min_y - 1)
+	var scan_x1 := mini(grid_size - 1, max_x + 1)
+	var scan_y1 := mini(grid_size - 1, max_y + 1)
+
+	for y in range(scan_y0, scan_y1 + 1):
+		var r := y * grid_size
+		for x in range(scan_x0, scan_x1 + 1):
+			var idx := r + x
+			if out[idx] < 0 or visited[idx] == 1:
+				continue
+			island_count += 1
+			var head := 0
+			var tail := 0
+			q[tail] = idx
+			tail += 1
+			visited[idx] = 1
+			while head < tail:
+				var cur := q[head]
+				head += 1
+				var cx := cur % grid_size
+				var cy := cur / grid_size
+				if cx + 1 < grid_size:
+					var n := cur + 1
+					if out[n] >= 0 and visited[n] == 0:
+						visited[n] = 1
+						q[tail] = n
+						tail += 1
+				if cx > 0:
+					var n := cur - 1
+					if out[n] >= 0 and visited[n] == 0:
+						visited[n] = 1
+						q[tail] = n
+						tail += 1
+				if cy + 1 < grid_size:
+					var n := cur + grid_size
+					if out[n] >= 0 and visited[n] == 0:
+						visited[n] = 1
+						q[tail] = n
+						tail += 1
+				if cy > 0:
+					var n := cur - grid_size
+					if out[n] >= 0 and visited[n] == 0:
+						visited[n] = 1
+						q[tail] = n
+						tail += 1
+			if tail > best_size:
+				best_size = tail
+				best_island = q.slice(0, tail)
+
+	# Fast path: if only 1 connected island exists, nothing to prune!
+	if island_count <= 1:
+		return out
 
 	var keep := PackedByteArray()
 	keep.resize(total)
-	for idx in best_island:
-		keep[idx] = 1
-	for idx in range(total):
-		if keep[idx] == 0:
-			out[idx] = -1
+	for i in range(best_size):
+		keep[best_island[i]] = 1
+	for y in range(scan_y0, scan_y1 + 1):
+		var r := y * grid_size
+		for x in range(scan_x0, scan_x1 + 1):
+			var idx := r + x
+			if keep[idx] == 0 and out[idx] >= 0:
+				out[idx] = -1
 
 	return out
+
 
 # ============================================================================
 # 2. WAVE FUNCTION COLLAPSE (WFC) REGIONAL COLLAPSE FOR MULTI-CHUNK PLATES
@@ -661,7 +795,6 @@ func _run_wfc_regional_collapse(rng: RandomNumberGenerator) -> void:
 			cdata["region_id"] = cid
 		return
 
-	# Build chunk adjacency sets from pixel grid
 	var adj: Dictionary = {}
 	for cid in cids:
 		adj[cid] = {}
@@ -682,7 +815,7 @@ func _run_wfc_regional_collapse(rng: RandomNumberGenerator) -> void:
 				(adj[b_d] as Dictionary)[a] = true
 
 	var num_regions := 3 if cids.size() >= 6 else 2
-	var domains: Dictionary = {} # cid -> Array[int] of allowed region IDs
+	var domains: Dictionary = {}
 	var collapsed: Dictionary = {}
 	for cid in cids:
 		var dom: Array[int] = []
@@ -690,7 +823,6 @@ func _run_wfc_regional_collapse(rng: RandomNumberGenerator) -> void:
 			dom.append(r_id)
 		domains[cid] = dom
 
-	# Seed 1 well-separated chunk per geological region to anchor contiguous plates
 	var centroids := _compute_all_chunk_centroids_px()
 	var fallback_center := Vector2(_tex_size * 0.5, _tex_size * 0.5)
 	var seed_chunks: Array[int] = []
@@ -717,7 +849,6 @@ func _run_wfc_regional_collapse(rng: RandomNumberGenerator) -> void:
 			collapsed[pick] = r_id
 			domains[pick] = [r_id]
 
-	# Minimum-entropy collapse loop with neighbor-cohesion propagation
 	while collapsed.size() < cids.size():
 		var best_cid := -1
 		var best_entropy := 999
@@ -726,7 +857,6 @@ func _run_wfc_regional_collapse(rng: RandomNumberGenerator) -> void:
 		for cid in cids:
 			if collapsed.has(cid):
 				continue
-			# Gather region votes from already-collapsed neighbors (constraint propagation)
 			var neighbor_regions: Dictionary = {}
 			for nb_var in (adj[cid] as Dictionary).keys():
 				var nb: int = nb_var
@@ -736,7 +866,6 @@ func _run_wfc_regional_collapse(rng: RandomNumberGenerator) -> void:
 
 			var entropy := (domains[cid] as Array).size()
 			if not neighbor_regions.is_empty():
-				# Chunks touching collapsed plates have lower entropy & collapse first
 				entropy = neighbor_regions.size()
 			if entropy < best_entropy:
 				best_entropy = entropy
@@ -748,7 +877,6 @@ func _run_wfc_regional_collapse(rng: RandomNumberGenerator) -> void:
 
 		var chosen_region: int
 		if not best_weights.is_empty():
-			# Weighted pick favoring the plate sharing the most borders (creates solid multi-chunk plates)
 			var total_w := 0
 			for w_var in best_weights.values():
 				total_w += int(w_var) * 3
@@ -780,34 +908,49 @@ func _make_edge_key(a: int, b: int) -> String:
 
 func _extract_seams_from_grid(rng: RandomNumberGenerator, prev_edges: Dictionary) -> void:
 	_edges.clear()
-	var seam_raw: Dictionary = {} # edge_key -> Array[Dictionary(pos, side_a, side_b, normal)]
-	var seam_dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1)]
+	var seam_raw: Dictionary = {} # edge_key -> Array[Dictionary(p_lo, p_hi, normal)]
 
 	for y in range(1, _tex_size - 1):
 		var r := y * _tex_size
 		for x in range(1, _tex_size - 1):
-			var a: int = _chunk_grid[r + x]
+			var idx := r + x
+			var a: int = _chunk_grid[idx]
 			if a < 0:
 				continue
 
-			# Check right (+X) and down (+Y) neighbors to record every shared pixel boundary once
-			for dir in seam_dirs:
-				var nx: int = x + dir.x
-				var ny: int = y + dir.y
-				var b: int = _chunk_grid[ny * _tex_size + nx]
-				if b >= 0 and b != a:
-					var key := _make_edge_key(a, b)
-					if not seam_raw.has(key):
-						seam_raw[key] = []
-					var lo := mini(a, b)
-					var n_vec := Vector2(float(dir.x), float(dir.y)) if a == lo else Vector2(-float(dir.x), -float(dir.y))
-					var p_lo := Vector2i(x, y) if a == lo else Vector2i(nx, ny)
-					var p_hi := Vector2i(nx, ny) if a == lo else Vector2i(x, y)
-					(seam_raw[key] as Array).append({
-						"p_lo": p_lo,
-						"p_hi": p_hi,
-						"normal": n_vec,
-					})
+			# Right (+X) neighbor
+			var b_r: int = _chunk_grid[idx + 1]
+			if b_r >= 0 and b_r != a:
+				var key := _make_edge_key(a, b_r)
+				var arr: Array
+				if seam_raw.has(key):
+					arr = seam_raw[key]
+				else:
+					arr = []
+					seam_raw[key] = arr
+				var a_is_lo := a < b_r
+				arr.append({
+					"p_lo": Vector2i(x, y) if a_is_lo else Vector2i(x + 1, y),
+					"p_hi": Vector2i(x + 1, y) if a_is_lo else Vector2i(x, y),
+					"normal": Vector2(1.0, 0.0) if a_is_lo else Vector2(-1.0, 0.0),
+				})
+
+			# Down (+Y) neighbor
+			var b_d: int = _chunk_grid[idx + _tex_size]
+			if b_d >= 0 and b_d != a:
+				var key := _make_edge_key(a, b_d)
+				var arr: Array
+				if seam_raw.has(key):
+					arr = seam_raw[key]
+				else:
+					arr = []
+					seam_raw[key] = arr
+				var a_is_lo := a < b_d
+				arr.append({
+					"p_lo": Vector2i(x, y) if a_is_lo else Vector2i(x, y + 1),
+					"p_hi": Vector2i(x, y + 1) if a_is_lo else Vector2i(x, y),
+					"normal": Vector2(0.0, 1.0) if a_is_lo else Vector2(0.0, -1.0),
+				})
 
 	for key_var in seam_raw.keys():
 		var key: String = key_var
@@ -818,7 +961,6 @@ func _extract_seams_from_grid(rng: RandomNumberGenerator, prev_edges: Dictionary
 		if raw_list.is_empty():
 			continue
 
-		# Order seam samples along the seam's principal axis so cracks creep smoothly from one end to the other
 		var mean := Vector2.ZERO
 		for item in raw_list:
 			var p_lo: Vector2i = item["p_lo"]
@@ -854,7 +996,6 @@ func _extract_seams_from_grid(rng: RandomNumberGenerator, prev_edges: Dictionary
 		for k_entry in keyed:
 			ordered.append(k_entry[1])
 
-		# Smooth the local perpendicular normal along the seam for clean specular crack lips
 		var count := ordered.size()
 		for i in range(count):
 			var acc_n := Vector2.ZERO
@@ -862,7 +1003,6 @@ func _extract_seams_from_grid(rng: RandomNumberGenerator, prev_edges: Dictionary
 				acc_n += (ordered[j]["normal"] as Vector2)
 			ordered[i]["smooth_n"] = acc_n.normalized() if acc_n.length_squared() > 0.001 else Vector2.RIGHT
 
-		# Assign fracture resistance from WFC geological regions (or preserve inherited state)
 		var reg_a: int = (_chunks[a] as Dictionary)["region_id"]
 		var reg_b: int = (_chunks[b] as Dictionary)["region_id"]
 		var bond := rng.randf_range(0.76, 1.0) if reg_a == reg_b else rng.randf_range(0.18, 0.42)
@@ -888,17 +1028,28 @@ func _extract_seams_from_grid(rng: RandomNumberGenerator, prev_edges: Dictionary
 			"end_0": end_0,
 			"end_1": end_1,
 			"bond_strength": bond,
-			"damage": dmg,      # 0.0 (intact) -> 1.0 (fully cracked & severed)
+			"damage": dmg,
 			"severed": sev,
-			"hit_end": hit_end, # 0 = creep from end_0 -> end_1, 1 = creep from end_1 -> end_0
+			"hit_end": hit_end,
 		}
 
 
 # ============================================================================
 # 4. BAKED SOFT-POLY NORMAL TEXTURE + PROGRESSIVE UV SPECULAR CRACK MAP
 # ============================================================================
-func _rebuild_visuals_and_colliders() -> void:
-	var shape_tex := _bake_shape_normal_texture()
+func _rebuild_visuals_and_colliders(reuse_shape_bytes: bool = false) -> void:
+	var shape_tex: ImageTexture
+	if reuse_shape_bytes and _shape_bytes.size() == _tex_size * _tex_size * 4:
+		var img := Image.create_from_data(_tex_size, _tex_size, false, Image.FORMAT_RGBA8, _shape_bytes)
+		if _shape_tex != null and _shape_tex.get_width() == _tex_size:
+			_shape_tex.update(img)
+			shape_tex = _shape_tex
+		else:
+			_shape_tex = ImageTexture.create_from_image(img)
+			shape_tex = _shape_tex
+	else:
+		shape_tex = _bake_shape_normal_texture()
+
 	var tex_w := float(shape_tex.get_width())
 	var tex_h := float(shape_tex.get_height())
 
@@ -921,11 +1072,10 @@ func _rebuild_visuals_and_colliders() -> void:
 		Vector2(0.0, tex_h),
 	])
 
-
 	_rebuild_base_crack_bytes()
 	_update_crack_texture()
 	_rebuild_compound_colliders()
-	
+
 	var solid_px := 0
 	for cid in _chunk_grid:
 		if cid >= 0:
@@ -933,7 +1083,7 @@ func _rebuild_visuals_and_colliders() -> void:
 	mass = maxf(float(solid_px) * 0.015, 0.8)
 
 
-# Bakes soft-edged polyhedral chunk normals + rounded silhouette dome into TEXTURE
+# Bakes soft-edged polyhedral chunk normals + rounded silhouette dome into TEXTURE (initial spawn only)
 func _bake_shape_normal_texture() -> ImageTexture:
 	var total := _tex_size * _tex_size
 	var dist := PackedFloat32Array()
@@ -951,10 +1101,14 @@ func _bake_shape_normal_texture() -> ImageTexture:
 			if _chunk_grid[idx] < 0:
 				continue
 			var d := dist[idx]
-			d = minf(d, dist[idx - 1] + 1.0)
-			d = minf(d, dist[pr + x] + 1.0)
-			d = minf(d, dist[pr + x - 1] + 1.4142)
-			d = minf(d, dist[pr + x + 1] + 1.4142)
+			var v := dist[idx - 1] + 1.0
+			if v < d: d = v
+			v = dist[pr + x] + 1.0
+			if v < d: d = v
+			v = dist[pr + x - 1] + 1.4142
+			if v < d: d = v
+			v = dist[pr + x + 1] + 1.4142
+			if v < d: d = v
 			dist[idx] = d
 
 	var max_d := 1.0
@@ -966,10 +1120,14 @@ func _bake_shape_normal_texture() -> ImageTexture:
 			if _chunk_grid[idx] < 0:
 				continue
 			var d := dist[idx]
-			d = minf(d, dist[idx + 1] + 1.0)
-			d = minf(d, dist[nr + x] + 1.0)
-			d = minf(d, dist[nr + x - 1] + 1.4142)
-			d = minf(d, dist[nr + x + 1] + 1.4142)
+			var v := dist[idx + 1] + 1.0
+			if v < d: d = v
+			v = dist[nr + x] + 1.0
+			if v < d: d = v
+			v = dist[nr + x - 1] + 1.4142
+			if v < d: d = v
+			v = dist[nr + x + 1] + 1.4142
+			if v < d: d = v
 			dist[idx] = d
 			if d > max_d:
 				max_d = d
@@ -981,16 +1139,35 @@ func _bake_shape_normal_texture() -> ImageTexture:
 	for i in range(total):
 		if _chunk_grid[i] >= 0:
 			var t := clampf(dist[i] * inv_max, 0.0, 1.0)
-			h[i] = sqrt(maxf(0.0, 1.0 - (1.0 - t) * (1.0 - t)))
+			var omt := 1.0 - t
+			h[i] = sqrt(maxf(0.0, 1.0 - omt * omt))
 		else:
 			h[i] = 0.0
 
-	# Build per-pixel blended normal: chunk's poly facet plane + smooth outer silhouette curve
+	# Pre-unpack chunk facet normals into flat arrays to avoid Dictionary lookups inside the pixel loop
+	var max_cid := 0
+	for cid_var in _chunks.keys():
+		if int(cid_var) > max_cid:
+			max_cid = int(cid_var)
+	var fnx := PackedFloat32Array()
+	var fny := PackedFloat32Array()
+	var fnz := PackedFloat32Array()
+	fnx.resize(max_cid + 1)
+	fny.resize(max_cid + 1)
+	fnz.resize(max_cid + 1)
+	for cid_var in _chunks.keys():
+		var cid: int = cid_var
+		var fn: Vector3 = (_chunks[cid] as Dictionary)["facet_normal"]
+		fnx[cid] = fn.x
+		fny[cid] = fn.y
+		fnz[cid] = fn.z
+
+	# Build per-pixel blended normal using scalar math (avoids 16k+ Vector3 allocations)
 	var nx_arr := PackedFloat32Array()
 	var ny_arr := PackedFloat32Array()
 	nx_arr.resize(total)
 	ny_arr.resize(total)
-	var slope_scale := maxf(float(_tex_size) * 0.13, 2.0)
+	var slope_scale := maxf(float(_tex_size) * 0.13, 2.0) * 0.5
 
 	for y in range(1, _tex_size - 1):
 		var r := y * _tex_size
@@ -999,18 +1176,24 @@ func _bake_shape_normal_texture() -> ImageTexture:
 			var cid := _chunk_grid[idx]
 			if cid < 0:
 				continue
-			var gx := (h[idx + 1] - h[idx - 1]) * 0.5 * slope_scale
-			var gy := (h[idx + _tex_size] - h[idx - _tex_size]) * 0.5 * slope_scale
-			var dome_n := Vector3(-gx, -gy, 1.0).normalized()
+			var gx := (h[idx + 1] - h[idx - 1]) * slope_scale
+			var gy := (h[idx + _tex_size] - h[idx - _tex_size]) * slope_scale
+			var d_inv := 1.0 / sqrt(gx * gx + gy * gy + 1.0)
+			var dnx := -gx * d_inv
+			var dny := -gy * d_inv
+			var dnz := d_inv
 
-			var facet_n: Vector3 = (_chunks[cid] as Dictionary)["facet_normal"]
-			# Interior leans strongly toward flat chunk facet; rim wraps smoothly into curved dome
 			var rim_w := clampf(1.0 - dist[idx] / 4.5, 0.0, 1.0)
-			var blended := facet_n.lerp(dome_n, 0.32 + rim_w * 0.55).normalized()
-			nx_arr[idx] = blended.x
-			ny_arr[idx] = blended.y
+			var w := 0.32 + rim_w * 0.55
+			var omw := 1.0 - w
+			var bx := fnx[cid] * omw + dnx * w
+			var by := fny[cid] * omw + dny * w
+			var bz := fnz[cid] * omw + dnz * w
+			var b_inv := 1.0 / sqrt(bx * bx + by * by + bz * bz)
+			nx_arr[idx] = bx * b_inv
+			ny_arr[idx] = by * b_inv
 
-	# 2 targeted smoothing passes soften internal facet seams (poly look without harsh soccer-ball edges)
+	# 2 targeted smoothing passes soften internal facet seams
 	var tmp_x := PackedFloat32Array()
 	var tmp_y := PackedFloat32Array()
 	tmp_x.resize(total)
@@ -1037,28 +1220,29 @@ func _bake_shape_normal_texture() -> ImageTexture:
 				nb = idx + _tex_size
 				if _chunk_grid[nb] >= 0:
 					sx += nx_arr[nb] * 1.5; sy += ny_arr[nb] * 1.5; sw += 1.5
-				tmp_x[idx] = sx / sw
-				tmp_y[idx] = sy / sw
+				var inv_sw := 1.0 / sw
+				tmp_x[idx] = sx * inv_sw
+				tmp_y[idx] = sy * inv_sw
 		var swx := nx_arr; nx_arr = tmp_x; tmp_x = swx
 		var swy := ny_arr; ny_arr = tmp_y; tmp_y = swy
 
-	var bytes := PackedByteArray()
-	bytes.resize(total * 4)
+	_shape_bytes.resize(total * 4)
 	for i in range(total):
 		var bo := i * 4
 		if _chunk_grid[i] < 0:
-			bytes[bo] = 128
-			bytes[bo + 1] = 128
-			bytes[bo + 2] = 0
-			bytes[bo + 3] = 0
+			_shape_bytes[bo] = 128
+			_shape_bytes[bo + 1] = 128
+			_shape_bytes[bo + 2] = 0
+			_shape_bytes[bo + 3] = 0
 		else:
-			bytes[bo] = clampi(int(round((nx_arr[i] * 0.5 + 0.5) * 255.0)), 0, 255)
-			bytes[bo + 1] = clampi(int(round((ny_arr[i] * 0.5 + 0.5) * 255.0)), 0, 255)
-			bytes[bo + 2] = clampi(int(round(clampf(h[i], 0.0, 1.0) * 255.0)), 0, 255)
-			bytes[bo + 3] = 255
+			_shape_bytes[bo] = clampi(int((nx_arr[i] * 0.5 + 0.5) * 255.0 + 0.5), 0, 255)
+			_shape_bytes[bo + 1] = clampi(int((ny_arr[i] * 0.5 + 0.5) * 255.0 + 0.5), 0, 255)
+			_shape_bytes[bo + 2] = clampi(int(clampf(h[i], 0.0, 1.0) * 255.0 + 0.5), 0, 255)
+			_shape_bytes[bo + 3] = 255
 
-	var img := Image.create_from_data(_tex_size, _tex_size, false, Image.FORMAT_RGBA8, bytes)
-	return ImageTexture.create_from_image(img)
+	var img := Image.create_from_data(_tex_size, _tex_size, false, Image.FORMAT_RGBA8, _shape_bytes)
+	_shape_tex = ImageTexture.create_from_image(img)
+	return _shape_tex
 
 
 # Packs progressive crack mask + crack-wall UV normals + per-chunk albedo tint into crack_map:
@@ -1070,16 +1254,40 @@ func _rebuild_base_crack_bytes() -> void:
 	var total := _tex_size * _tex_size
 	_base_crack_tex_size = _tex_size
 	_base_crack_bytes.resize(total * 4)
+
+	# Pre-pack chunk albedo biases into a small int array for O(1) lookup
+	var max_cid := 0
+	for cid_var in _chunks.keys():
+		if int(cid_var) > max_cid:
+			max_cid = int(cid_var)
+	var bias_lut := PackedByteArray()
+	bias_lut.resize(max_cid + 1)
+	bias_lut.fill(128)
+	for cid_var in _chunks.keys():
+		var cid: int = cid_var
+		var bias := float((_chunks[cid] as Dictionary)["albedo_bias"])
+		bias_lut[cid] = clampi(int((bias + 0.5) * 255.0 + 0.5), 0, 255)
+
 	for i in range(total):
 		var bo := i * 4
 		var cid := _chunk_grid[i]
-		var bias := 0.0
-		if cid >= 0 and _chunks.has(cid):
-			bias = float((_chunks[cid] as Dictionary)["albedo_bias"])
 		_base_crack_bytes[bo] = 0
 		_base_crack_bytes[bo + 1] = 128
 		_base_crack_bytes[bo + 2] = 128
-		_base_crack_bytes[bo + 3] = clampi(int(round((bias + 0.5) * 255.0)), 0, 255)
+		_base_crack_bytes[bo + 3] = bias_lut[cid] if (cid >= 0 and cid <= max_cid) else 128
+
+
+func _mark_crack_dirty() -> void:
+	if not _crack_dirty:
+		_crack_dirty = true
+		call_deferred("_flush_crack_texture")
+
+
+func _flush_crack_texture() -> void:
+	if not _crack_dirty or is_destroying:
+		return
+	_crack_dirty = false
+	_update_crack_texture()
 
 
 func _update_crack_texture() -> void:
@@ -1096,6 +1304,8 @@ func _update_crack_texture() -> void:
 
 		var samples: Array = e["samples"]
 		var n := samples.size()
+		if n == 0:
+			continue
 		var active_len := clampi(int(ceil(float(n) * clampf(dmg, 0.0, 1.0))), 1, n)
 		var from_end: int = e["hit_end"]
 
@@ -1106,26 +1316,27 @@ func _update_crack_texture() -> void:
 			var p_hi: Vector2i = sample["p_hi"]
 			var wn: Vector2 = sample["smooth_n"]
 
-			# Taper slightly at the advancing crack tip for a natural growing fissure
 			var tip_t := clampf(float(active_len - step_i) / 3.0, 0.35, 1.0)
 			var fissure_strength := clampf((0.55 + 0.45 * dmg) * tip_t, 0.25, 1.0)
 
-			# Deep dark crack trough on the seam pixels + opposing beveled specular lips
 			_write_crack_px(bytes, p_lo, fissure_strength, -wn)
 			_write_crack_px(bytes, p_hi, fissure_strength * 0.85, wn)
 
-			# Outer 1-pixel beveled fracture lips (catch bright specular glints when lit!)
 			var off_lo := Vector2i(roundi(-wn.x), roundi(-wn.y))
 			var off_hi := Vector2i(roundi(wn.x), roundi(wn.y))
 			var lip_strength := clampf(0.42 * tip_t, 0.20, 0.55)
 			_write_crack_px(bytes, p_lo + off_lo, lip_strength, wn)
 			_write_crack_px(bytes, p_hi + off_hi, lip_strength, -wn)
 
-	var img := Image.create_from_data(_tex_size, _tex_size, false, Image.FORMAT_RGBA8, bytes)
-	if _crack_tex == null or _crack_tex.get_width() != _tex_size:
-		_crack_tex = ImageTexture.create_from_image(img)
+	if _crack_img == null or _crack_img.get_width() != _tex_size:
+		_crack_img = Image.create_from_data(_tex_size, _tex_size, false, Image.FORMAT_RGBA8, bytes)
 	else:
-		_crack_tex.update(img)
+		_crack_img.set_data(_tex_size, _tex_size, false, Image.FORMAT_RGBA8, bytes)
+
+	if _crack_tex == null or _crack_tex.get_width() != _tex_size:
+		_crack_tex = ImageTexture.create_from_image(_crack_img)
+	else:
+		_crack_tex.update(_crack_img)
 
 	if _mat != null:
 		_mat.set_shader_parameter(&"crack_map", _crack_tex)
@@ -1139,47 +1350,68 @@ func _write_crack_px(bytes: PackedByteArray, pos: Vector2i, strength: float, wal
 	if _chunk_grid[idx] < 0:
 		return
 	var bo := idx * 4
-	var new_r := clampi(int(round(strength * 255.0)), 0, 255)
+	var new_r := clampi(int(strength * 255.0 + 0.5), 0, 255)
 	if new_r > bytes[bo]:
 		bytes[bo] = new_r
-		bytes[bo + 1] = clampi(int(round((wall_n.x * 0.5 + 0.5) * 255.0)), 0, 255)
-		bytes[bo + 2] = clampi(int(round((wall_n.y * 0.5 + 0.5) * 255.0)), 0, 255)
+		bytes[bo + 1] = clampi(int((wall_n.x * 0.5 + 0.5) * 255.0 + 0.5), 0, 255)
+		bytes[bo + 2] = clampi(int((wall_n.y * 0.5 + 0.5) * 255.0 + 0.5), 0, 255)
 
 
-# Builds compound per-chunk convex colliders so concave bays collide accurately
+# Builds compound per-chunk convex colliders; caches hulls so splits never re-scan the grid or re-run convex_hull()
 func _rebuild_compound_colliders() -> void:
 	for col in _extra_colliders:
 		if is_instance_valid(col):
 			col.queue_free()
 	_extra_colliders.clear()
 
-	var chunk_pts: Dictionary = {} # cid -> Array of Vector2 (reference type!)
-	for y in range(_tex_size):
-		var r := y * _tex_size
-		for x in range(_tex_size):
-			var cid := _chunk_grid[r + x]
-			if cid < 0:
-				continue
-			var is_border := (
-				x == 0 or y == 0 or x == _tex_size - 1 or y == _tex_size - 1
-				or _chunk_grid[r + x - 1] != cid or _chunk_grid[r + x + 1] != cid
-				or _chunk_grid[r + x - _tex_size] != cid or _chunk_grid[r + x + _tex_size] != cid
-			)
-			if is_border:
-				if not chunk_pts.has(cid):
-					chunk_pts[cid] = []
-				var wp := Vector2(
-					(float(x) + 0.5 - float(_tex_size) * 0.5) * float(art_pixel_size),
-					(float(y) + 0.5 - float(_tex_size) * 0.5) * float(art_pixel_size)
+	# Only scan the pixel grid if any active chunk is missing a cached hull
+	var missing_hull := false
+	for cid_var in _chunks.keys():
+		if not _chunk_hulls.has(int(cid_var)):
+			missing_hull = true
+			break
+
+	if missing_hull:
+		var chunk_pts: Dictionary = {}
+		var half_tex := float(_tex_size) * 0.5
+		var px_world := float(art_pixel_size)
+		for y in range(_tex_size):
+			var r := y * _tex_size
+			for x in range(_tex_size):
+				var cid := _chunk_grid[r + x]
+				if cid < 0 or _chunk_hulls.has(cid):
+					continue
+				var is_border := (
+					x == 0 or y == 0 or x == _tex_size - 1 or y == _tex_size - 1
+					or _chunk_grid[r + x - 1] != cid or _chunk_grid[r + x + 1] != cid
+					or _chunk_grid[r + x - _tex_size] != cid or _chunk_grid[r + x + _tex_size] != cid
 				)
-				(chunk_pts[cid] as Array).append(wp)
+				if is_border:
+					var arr: Array
+					if chunk_pts.has(cid):
+						arr = chunk_pts[cid]
+					else:
+						arr = []
+						chunk_pts[cid] = arr
+					arr.append(Vector2(
+						(float(x) + 0.5 - half_tex) * px_world,
+						(float(y) + 0.5 - half_tex) * px_world
+					))
+
+		for cid_var in chunk_pts.keys():
+			var pts := PackedVector2Array(chunk_pts[cid_var] as Array)
+			if pts.size() < 3:
+				continue
+			var hull := Geometry2D.convex_hull(pts)
+			if hull.size() >= 3:
+				_chunk_hulls[int(cid_var)] = hull
 
 	var first := true
-	for cid_var in chunk_pts.keys():
-		var pts := PackedVector2Array(chunk_pts[cid_var] as Array)
-		if pts.size() < 3:
+	for cid_var in _chunks.keys():
+		var cid: int = cid_var
+		if not _chunk_hulls.has(cid):
 			continue
-		var hull := Geometry2D.convex_hull(pts)
+		var hull: PackedVector2Array = _chunk_hulls[cid]
 		if hull.size() < 3:
 			continue
 		var shape := ConvexPolygonShape2D.new()
@@ -1231,6 +1463,7 @@ func take_damage(amount: float, hit_global_pos: Vector2 = Vector2.ZERO) -> void:
 	var fault_path := _find_fault_path_from_hit(hit_px)
 	var base_seam_hp := maxf(_max_health / float(maxi(_edges.size(), 2)), 7.5)
 	var remaining_stress := amount / base_seam_hp
+	var severed_any := false
 
 	for ek in fault_path:
 		if remaining_stress <= 0.001:
@@ -1239,13 +1472,11 @@ func take_damage(amount: float, hit_global_pos: Vector2 = Vector2.ZERO) -> void:
 		if bool(e["severed"]):
 			continue
 
-		# Set growth direction the first time this seam begins cracking
 		if float(e["damage"]) <= 0.01:
 			var d0 := hit_px.distance_squared_to(e["end_0"] as Vector2)
 			var d1 := hit_px.distance_squared_to(e["end_1"] as Vector2)
 			e["hit_end"] = 0 if d0 <= d1 else 1
 
-		# Weaker inter-region fault seams crack much faster than fused intra-region bonds
 		var res := maxf(float(e["bond_strength"]), 0.15)
 		var eff_dmg := remaining_stress / (0.45 + res * 1.15)
 		var needed := 1.0 - float(e["damage"])
@@ -1253,29 +1484,30 @@ func take_damage(amount: float, hit_global_pos: Vector2 = Vector2.ZERO) -> void:
 		if eff_dmg >= needed:
 			e["damage"] = 1.0
 			e["severed"] = true
+			severed_any = true
 			remaining_stress -= needed * (0.45 + res * 1.15)
-			# Shift impact focus to the far end of this cracked seam so the next seam creeps continuously
 			hit_px = (e["end_1"] as Vector2) if int(e["hit_end"]) == 0 else (e["end_0"] as Vector2)
 		else:
 			e["damage"] = float(e["damage"]) + eff_dmg
 			remaining_stress = 0.0
 
-	# Check if severed fault lines disconnected any single chunk OR multi-chunk regional plate!
-	var split_happened := _check_and_detach_disconnected_regions()
+	# Only run connected-component BFS if at least one seam was actually severed!
+	var split_happened := false
+	if severed_any:
+		split_happened = _check_and_detach_disconnected_regions()
 
 	if health <= 0.0:
-		# If health hits 0 while multiple chunks remain, sever the weakest remaining fault to burst apart
-		if not split_happened and _get_unique_chunk_ids().size() > 1:
+		if not split_happened and _chunks.size() > 1:
 			_force_sever_weakest_cut()
 			_check_and_detach_disconnected_regions()
-		if _get_unique_chunk_ids().size() <= 1 or health <= -_max_health * 0.25:
+		if _chunks.size() <= 1 or health <= -_max_health * 0.25:
 			is_destroying = true
 			call_deferred("destroy_asteroid")
 			return
-		# Remaining core stays alive with proportional health for the player to finish off
 		health = maxf(_max_health * 0.35, 8.0)
 
-	_update_crack_texture()
+	# Coalesce crack-map GPU uploads to at most once per frame (outside _physics_process)
+	_mark_crack_dirty()
 
 
 # Dijkstra over the seam-junction graph: finds the lowest-resistance geological fault chain from hit_px
@@ -1288,7 +1520,6 @@ func _find_fault_path_from_hit(hit_px: Vector2) -> Array[String]:
 	if active_keys.is_empty():
 		return []
 
-	# Pick starting seam closest to impact (biased gently toward nearby weak regional faults)
 	var start_key := active_keys[0]
 	var best_score := INF
 	for k in active_keys:
@@ -1299,7 +1530,6 @@ func _find_fault_path_from_hit(hit_px: Vector2) -> Array[String]:
 			best_score = score
 			start_key = k
 
-	# Build seam-to-seam adjacency (two seams connect if their endpoints meet at a junction)
 	var seam_adj: Dictionary = {}
 	for k in active_keys:
 		seam_adj[k] = []
@@ -1307,24 +1537,22 @@ func _find_fault_path_from_hit(hit_px: Vector2) -> Array[String]:
 	for i in range(active_keys.size()):
 		var ka := active_keys[i]
 		var ea: Dictionary = _edges[ka]
-		var pts_a: Array[Vector2] = [ea["end_0"], ea["end_1"]]
+		var ea0: Vector2 = ea["end_0"]
+		var ea1: Vector2 = ea["end_1"]
 		for j in range(i + 1, active_keys.size()):
 			var kb := active_keys[j]
 			var eb: Dictionary = _edges[kb]
-			var pts_b: Array[Vector2] = [eb["end_0"], eb["end_1"]]
-			var touches := false
-			for pa in pts_a:
-				for pb in pts_b:
-					if pa.distance_squared_to(pb) <= junction_thresh_sq:
-						touches = true
-						break
-				if touches:
-					break
-			if touches:
+			var eb0: Vector2 = eb["end_0"]
+			var eb1: Vector2 = eb["end_1"]
+			if (
+				ea0.distance_squared_to(eb0) <= junction_thresh_sq
+				or ea0.distance_squared_to(eb1) <= junction_thresh_sq
+				or ea1.distance_squared_to(eb0) <= junction_thresh_sq
+				or ea1.distance_squared_to(eb1) <= junction_thresh_sq
+			):
 				(seam_adj[ka] as Array).append(kb)
 				(seam_adj[kb] as Array).append(ka)
 
-	# Standard Dijkstra choosing lowest fracture-resistance path up to 4 connected seams deep
 	var dist_map: Dictionary = {start_key: 0.0}
 	var prev_map: Dictionary = {}
 	var visited: Dictionary = {}
@@ -1345,7 +1573,6 @@ func _find_fault_path_from_hit(hit_px: Vector2) -> Array[String]:
 		visited[cur] = true
 		var cur_depth: int = int(depth_map[cur])
 
-		# Prefer terminating on a seam that reaches the outer perimeter or has low regional resistance
 		if cur_depth > best_end_depth and cur_depth <= 4:
 			best_end_depth = cur_depth
 			best_end = cur
@@ -1355,7 +1582,6 @@ func _find_fault_path_from_hit(hit_px: Vector2) -> Array[String]:
 			if visited.has(nb):
 				continue
 			var en: Dictionary = _edges[nb]
-			# Already-cracked seams and inter-region faults have the lowest path cost
 			var step_cost := (0.25 + float(en["bond_strength"])) * (1.0 - float(en["damage"]) * 0.7)
 			var alt := cur_d + step_cost
 			if alt < float(dist_map.get(nb, INF)):
@@ -1363,7 +1589,6 @@ func _find_fault_path_from_hit(hit_px: Vector2) -> Array[String]:
 				prev_map[nb] = cur
 				depth_map[nb] = cur_depth + 1
 
-	# Reconstruct ordered fault path from start_key -> best_end
 	var path: Array[String] = []
 	var node := best_end
 	while node != "":
@@ -1431,73 +1656,142 @@ func _check_and_detach_disconnected_regions() -> bool:
 	if components.size() <= 1:
 		return false
 
+	# Single-pass area + bounding box calculation across all chunks at once
+	var chunk_areas: Dictionary = {}
+	var chunk_min_x: Dictionary = {}
+	var chunk_min_y: Dictionary = {}
+	var chunk_max_x: Dictionary = {}
+	var chunk_max_y: Dictionary = {}
+	for y in range(_tex_size):
+		var r := y * _tex_size
+		for x in range(_tex_size):
+			var cid := _chunk_grid[r + x]
+			if cid < 0:
+				continue
+			if chunk_areas.has(cid):
+				chunk_areas[cid] = int(chunk_areas[cid]) + 1
+				if x < int(chunk_min_x[cid]): chunk_min_x[cid] = x
+				if y < int(chunk_min_y[cid]): chunk_min_y[cid] = y
+				if x > int(chunk_max_x[cid]): chunk_max_x[cid] = x
+				if y > int(chunk_max_y[cid]): chunk_max_y[cid] = y
+			else:
+				chunk_areas[cid] = 1
+				chunk_min_x[cid] = x
+				chunk_min_y[cid] = y
+				chunk_max_x[cid] = x
+				chunk_max_y[cid] = y
+
 	# Keep the largest component (by pixel count) on this RigidBody2D; detach all other islands
-	var comp_areas: Array[int] = []
 	var keep_idx := 0
 	var max_area := -1
 	for i in range(components.size()):
-		var area := _count_chunks_area(components[i])
-		comp_areas.append(area)
+		var area := 0
+		for cid_var in components[i]:
+			area += int(chunk_areas.get(int(cid_var), 0))
 		if area > max_area:
 			max_area = area
 			keep_idx = i
 
 	var keep_set: Dictionary = {}
+	var p_min_x := _tex_size
+	var p_min_y := _tex_size
+	var p_max_x := -1
+	var p_max_y := -1
 	for cid_var in components[keep_idx]:
-		keep_set[int(cid_var)] = true
+		var cid: int = cid_var
+		keep_set[cid] = true
+		if chunk_min_x.has(cid):
+			p_min_x = mini(p_min_x, int(chunk_min_x[cid]))
+			p_min_y = mini(p_min_y, int(chunk_min_y[cid]))
+			p_max_x = maxi(p_max_x, int(chunk_max_x[cid]))
+			p_max_y = maxi(p_max_y, int(chunk_max_y[cid]))
 
-	# Detach every smaller regional island with 1:1 exact pixels, normals, and shader offset
+	# Detach every smaller regional island with sliced shape bytes, shifted seams & cached hulls
 	for i in range(components.size()):
 		if i == keep_idx:
 			continue
-		_detach_chunk_island(components[i])
+		var isl_min_x := _tex_size
+		var isl_min_y := _tex_size
+		var isl_max_x := -1
+		var isl_max_y := -1
+		for cid_var in components[i]:
+			var cid: int = cid_var
+			if chunk_min_x.has(cid):
+				isl_min_x = mini(isl_min_x, int(chunk_min_x[cid]))
+				isl_min_y = mini(isl_min_y, int(chunk_min_y[cid]))
+				isl_max_x = maxi(isl_max_x, int(chunk_max_x[cid]))
+				isl_max_y = maxi(isl_max_y, int(chunk_max_y[cid]))
+		if isl_max_x >= isl_min_x:
+			_detach_chunk_island(components[i], isl_min_x, isl_min_y, isl_max_x, isl_max_y)
 
 	# Clear detached pixels from parent grid without shifting remaining pixels
 	for idx in range(_chunk_grid.size()):
 		var cid := _chunk_grid[idx]
 		if cid >= 0 and not keep_set.has(cid):
 			_chunk_grid[idx] = -1
-	# Round sharp fracture corners & prune any stray pixels on the remaining parent body
-	_chunk_grid = _round_and_clean_broken_grid(_chunk_grid, _tex_size, 2)
+
+	# Round sharp fracture corners & prune stray pixels within parent's active bounds (1 pass)
+	if p_max_x >= p_min_x:
+		_chunk_grid = _round_and_clean_broken_grid(_chunk_grid, _tex_size, 1, p_min_x, p_min_y, p_max_x, p_max_y)
+
+	# Update parent's baked normal/shape texture IN PLACE (skips all 7 passes of _bake_shape_normal_texture!)
+	if _shape_bytes.size() == _tex_size * _tex_size * 4:
+		for idx in range(_chunk_grid.size()):
+			if _chunk_grid[idx] < 0:
+				var bo := idx * 4
+				if _shape_bytes[bo + 3] != 0:
+					_shape_bytes[bo] = 128
+					_shape_bytes[bo + 1] = 128
+					_shape_bytes[bo + 2] = 0
+					_shape_bytes[bo + 3] = 0
 
 	for cid_var in _chunks.keys().duplicate():
 		if not keep_set.has(int(cid_var)):
 			_chunks.erase(cid_var)
+			_chunk_hulls.erase(int(cid_var))
 
-	# Preserve remaining seams & their current crack progress on the parent body
+	# Preserve surviving seams directly (pruning any shaved border samples; skips full-grid seam extraction + PCA!)
 	var surviving_edges: Dictionary = {}
 	for k_var in _edges.keys():
 		var e: Dictionary = _edges[k_var]
 		if keep_set.has(int(e["a"])) and keep_set.has(int(e["b"])):
-			surviving_edges[k_var] = e
+			var pruned := _prune_edge_samples(e, _chunk_grid, _tex_size)
+			if not pruned.is_empty():
+				surviving_edges[k_var] = pruned
+	_edges = surviving_edges
 
-	var rng := RandomNumberGenerator.new()
-	rng.seed = asteroid_seed + 17
-	_extract_seams_from_grid(rng, surviving_edges)
-	_rebuild_visuals_and_colliders()
+	_rebuild_visuals_and_colliders(true)
 	return true
 
 
-func _detach_chunk_island(chunk_ids: Array) -> void:
+func _prune_edge_samples(edge: Dictionary, grid: PackedInt32Array, grid_size: int) -> Dictionary:
+	var samples: Array = edge.get("samples", [])
+	if samples.is_empty():
+		return {}
+	var kept: Array = []
+	for s in samples:
+		var p_lo: Vector2i = s["p_lo"]
+		var p_hi: Vector2i = s["p_hi"]
+		if (
+			p_lo.x >= 0 and p_lo.x < grid_size and p_lo.y >= 0 and p_lo.y < grid_size
+			and p_hi.x >= 0 and p_hi.x < grid_size and p_hi.y >= 0 and p_hi.y < grid_size
+			and grid[p_lo.y * grid_size + p_lo.x] >= 0
+			and grid[p_hi.y * grid_size + p_hi.x] >= 0
+		):
+			kept.append(s)
+	if kept.is_empty():
+		return {}
+	edge["samples"] = kept
+	var last := kept.size() - 1
+	edge["end_0"] = Vector2((kept[0]["p_lo"] as Vector2i) + (kept[0]["p_hi"] as Vector2i)) * 0.5
+	edge["end_1"] = Vector2((kept[last]["p_lo"] as Vector2i) + (kept[last]["p_hi"] as Vector2i)) * 0.5
+	return edge
+
+
+func _detach_chunk_island(chunk_ids: Array, min_x: int, min_y: int, max_x: int, max_y: int) -> void:
 	var id_set: Dictionary = {}
 	for c_var in chunk_ids:
 		id_set[int(c_var)] = true
-
-	var min_x := _tex_size
-	var min_y := _tex_size
-	var max_x := -1
-	var max_y := -1
-	for y in range(_tex_size):
-		var r := y * _tex_size
-		for x in range(_tex_size):
-			if id_set.has(_chunk_grid[r + x]):
-				min_x = mini(min_x, x)
-				min_y = mini(min_y, y)
-				max_x = maxi(max_x, x)
-				max_y = maxi(max_y, y)
-
-	if max_x < min_x:
-		return
 
 	var bw := max_x - min_x + 1
 	var bh := max_y - min_y + 1
@@ -1516,9 +1810,27 @@ func _detach_chunk_island(chunk_ids: Array) -> void:
 	var shift_x := min_x - int((new_tex_size - bw) / 2.0)
 	var shift_y := min_y - int((new_tex_size - bh) / 2.0)
 
+	var new_total := new_tex_size * new_tex_size
 	var new_grid := PackedInt32Array()
-	new_grid.resize(new_tex_size * new_tex_size)
+	new_grid.resize(new_total)
 	new_grid.fill(-1)
+
+	# Slice already-baked normal/shape RGBA8 bytes directly from parent (skips 7-pass bake on child!)
+	var has_parent_shape := _shape_bytes.size() == _tex_size * _tex_size * 4
+	var child_shape_bytes := PackedByteArray()
+	if has_parent_shape:
+		child_shape_bytes.resize(new_total * 4)
+		for i in range(new_total):
+			var bo := i * 4
+			child_shape_bytes[bo] = 128
+			child_shape_bytes[bo + 1] = 128
+			child_shape_bytes[bo + 2] = 0
+			child_shape_bytes[bo + 3] = 0
+
+	var dst_min_x := new_tex_size
+	var dst_min_y := new_tex_size
+	var dst_max_x := -1
+	var dst_max_y := -1
 
 	for y in range(min_y, max_y + 1):
 		var src_r := y * _tex_size
@@ -1527,13 +1839,40 @@ func _detach_chunk_island(chunk_ids: Array) -> void:
 			continue
 		var dst_r := dst_y * new_tex_size
 		for x in range(min_x, max_x + 1):
-			var cid := _chunk_grid[src_r + x]
+			var src_idx := src_r + x
+			var cid := _chunk_grid[src_idx]
 			if id_set.has(cid):
 				var dst_x := x - shift_x
 				if dst_x >= 0 and dst_x < new_tex_size:
-					new_grid[dst_r + dst_x] = cid
-	# Round sharp fracture corners & strip any stray artifacts on the detached chunk
-	new_grid = _round_and_clean_broken_grid(new_grid, new_tex_size, 2)
+					var dst_idx := dst_r + dst_x
+					new_grid[dst_idx] = cid
+					if dst_x < dst_min_x: dst_min_x = dst_x
+					if dst_y < dst_min_y: dst_min_y = dst_y
+					if dst_x > dst_max_x: dst_max_x = dst_x
+					if dst_y > dst_max_y: dst_max_y = dst_y
+					if has_parent_shape:
+						var sbo := src_idx * 4
+						var dbo := dst_idx * 4
+						child_shape_bytes[dbo] = _shape_bytes[sbo]
+						child_shape_bytes[dbo + 1] = _shape_bytes[sbo + 1]
+						child_shape_bytes[dbo + 2] = _shape_bytes[sbo + 2]
+						child_shape_bytes[dbo + 3] = _shape_bytes[sbo + 3]
+
+	# Round sharp fracture corners & strip stray artifacts within child's active bounds (1 pass)
+	if dst_max_x >= dst_min_x:
+		new_grid = _round_and_clean_broken_grid(new_grid, new_tex_size, 1, dst_min_x, dst_min_y, dst_max_x, dst_max_y)
+		if has_parent_shape:
+			for y in range(maxi(0, dst_min_y - 1), mini(new_tex_size, dst_max_y + 2)):
+				var dr := y * new_tex_size
+				for x in range(maxi(0, dst_min_x - 1), mini(new_tex_size, dst_max_x + 2)):
+					var di := dr + x
+					if new_grid[di] < 0:
+						var dbo := di * 4
+						if child_shape_bytes[dbo + 3] != 0:
+							child_shape_bytes[dbo] = 128
+							child_shape_bytes[dbo + 1] = 128
+							child_shape_bytes[dbo + 2] = 0
+							child_shape_bytes[dbo + 3] = 0
 
 	# Exact origin shift in parent-local space so pixels, craters & dither align 100% on break!
 	var origin_delta_local := Vector2(
@@ -1542,23 +1881,58 @@ func _detach_chunk_island(chunk_ids: Array) -> void:
 	) * float(art_pixel_size)
 
 	var child_chunks: Dictionary = {}
+	var child_hulls: Dictionary = {}
 	for cid_var in id_set.keys():
 		var cid: int = cid_var
 		if _chunks.has(cid):
 			child_chunks[cid] = (_chunks[cid] as Dictionary).duplicate(true)
+		# Shift cached convex hull into child's local space (skips grid scan + convex_hull on child!)
+		if _chunk_hulls.has(cid):
+			var parent_hull: PackedVector2Array = _chunk_hulls[cid]
+			var shifted_hull := PackedVector2Array()
+			shifted_hull.resize(parent_hull.size())
+			for hi in range(parent_hull.size()):
+				shifted_hull[hi] = parent_hull[hi] - origin_delta_local
+			child_hulls[cid] = shifted_hull
 
+	# Shift surviving seam samples directly into child's grid space (skips seam extraction + PCA on child!)
+	var shift_vec_i := Vector2i(shift_x, shift_y)
+	var shift_vec_f := Vector2(float(shift_x), float(shift_y))
 	var child_edges: Dictionary = {}
 	for k_var in _edges.keys():
 		var e: Dictionary = _edges[k_var]
 		if id_set.has(int(e["a"])) and id_set.has(int(e["b"])):
-			child_edges[k_var] = {
-				"a": e["a"],
-				"b": e["b"],
-				"bond_strength": e["bond_strength"],
-				"damage": e["damage"],
-				"severed": e["severed"],
-				"hit_end": e["hit_end"],
-			}
+			var parent_samples: Array = e.get("samples", [])
+			var shifted_samples: Array = []
+			for s in parent_samples:
+				var np_lo: Vector2i = (s["p_lo"] as Vector2i) - shift_vec_i
+				var np_hi: Vector2i = (s["p_hi"] as Vector2i) - shift_vec_i
+				if (
+					np_lo.x >= 0 and np_lo.x < new_tex_size and np_lo.y >= 0 and np_lo.y < new_tex_size
+					and np_hi.x >= 0 and np_hi.x < new_tex_size and np_hi.y >= 0 and np_hi.y < new_tex_size
+					and new_grid[np_lo.y * new_tex_size + np_lo.x] >= 0
+					and new_grid[np_hi.y * new_tex_size + np_hi.x] >= 0
+				):
+					shifted_samples.append({
+						"p_lo": np_lo,
+						"p_hi": np_hi,
+						"normal": s["normal"],
+						"smooth_n": s["smooth_n"],
+					})
+			if not shifted_samples.is_empty():
+				var last_i := shifted_samples.size() - 1
+				child_edges[k_var] = {
+					"a": e["a"],
+					"b": e["b"],
+					"samples": shifted_samples,
+					"mid_px": (e["mid_px"] as Vector2) - shift_vec_f,
+					"end_0": Vector2((shifted_samples[0]["p_lo"] as Vector2i) + (shifted_samples[0]["p_hi"] as Vector2i)) * 0.5,
+					"end_1": Vector2((shifted_samples[last_i]["p_lo"] as Vector2i) + (shifted_samples[last_i]["p_hi"] as Vector2i)) * 0.5,
+					"bond_strength": e["bond_strength"],
+					"damage": e["damage"],
+					"severed": e["severed"],
+					"hit_end": e["hit_end"],
+				}
 
 	var spawn_world := to_global(origin_delta_local)
 	var outward := (spawn_world - global_position).normalized()
@@ -1576,6 +1950,8 @@ func _detach_chunk_island(chunk_ids: Array) -> void:
 		new_grid,
 		child_chunks,
 		child_edges,
+		child_shape_bytes,
+		child_hulls,
 		pattern_origin_offset + origin_delta_local,
 		spawn_world,
 		global_rotation,
@@ -1585,12 +1961,15 @@ func _detach_chunk_island(chunk_ids: Array) -> void:
 	if drops_on_chunk_break > 0:
 		call_deferred("_spawn_resource_drops", drops_on_chunk_break, spawn_world)
 
+
 func _spawn_detached_region(
 	tier: SizeTier,
 	grid_size: int,
 	chunk_grid: PackedInt32Array,
 	chunks_dict: Dictionary,
 	edges_dict: Dictionary,
+	shape_bytes: PackedByteArray,
+	chunk_hulls: Dictionary,
 	new_origin_offset: Vector2,
 	spawn_pos: Vector2,
 	spawn_rot: float,
@@ -1619,10 +1998,21 @@ func _spawn_detached_region(
 	piece._inherited_chunk_grid = chunk_grid
 	piece._inherited_chunks = chunks_dict
 	piece._inherited_edges = edges_dict
+	piece._inherited_shape_bytes = shape_bytes
+	piece._inherited_chunk_hulls = chunk_hulls
+
+	# Set initial transform BEFORE add_child so physics interpolation never lerps from (0, 0)
+	piece.position = spawn_pos
+	piece.rotation = spawn_rot
 
 	var container := get_parent() if get_parent() != null else get_tree().current_scene
 	container.add_child(piece)
-	
+
+	piece.global_position = spawn_pos
+	piece.global_rotation = spawn_rot
+	if piece.has_method(&"reset_physics_interpolation"):
+		piece.reset_physics_interpolation()
+
 	# Ignore parent-child overlap for 0.3s while the detached chunk clears the fracture seam
 	add_collision_exception_with(piece)
 	piece.add_collision_exception_with(self)
@@ -1632,8 +2022,6 @@ func _spawn_detached_region(
 			piece.remove_collision_exception_with(self)
 	)
 
-	piece.global_position = spawn_pos
-	piece.global_rotation = spawn_rot
 	piece.linear_velocity = linear_velocity
 	piece.update_star_light(star_world_pos)
 
@@ -1644,13 +2032,13 @@ func _spawn_detached_region(
 
 
 func destroy_asteroid() -> void:
-	# Play subtle cloudy smoke explosion + white debris burst on a self-freeing overlay
 	_spawn_fx_overlay(Vector2.ZERO, Vector2.RIGHT, randf_range(1.0, 999.0), true, true)
 	var is_smallest_unit := size_tier == SizeTier.SMALL or _chunks.size() <= 1
 	if is_smallest_unit and randf() < small_chunk_drop_chance:
 		var count := maxi(1, randi_range(drops_on_destroy_min, drops_on_destroy_max))
 		_spawn_resource_drops(count, global_position)
 	queue_free()
+
 
 func _spawn_fx_overlay(
 	origin_local: Vector2,
@@ -1683,7 +2071,6 @@ func _spawn_fx_overlay(
 	fx_poly.global_position = global_position
 	fx_poly.global_rotation = global_rotation
 
-	var max_duration: float = 0.0
 	var tw := fx_poly.create_tween()
 	tw.set_parallel(true)
 
@@ -1691,9 +2078,7 @@ func _spawn_fx_overlay(
 		var d_life: float = float(fx_mat.get_shader_parameter(&"debris_lifetime"))
 		if d_life <= 0.0:
 			d_life = 0.85
-		max_duration = maxf(max_duration, d_life)
 
-		# Use front-only filter (2) when splitting, or all particles (0) on full destruction
 		fx_mat.set_shader_parameter(&"debris_layer_filter", 0 if play_smoke else 2)
 		fx_mat.set_shader_parameter(&"debris_origin_local", origin_local)
 		fx_mat.set_shader_parameter(&"debris_dir_local", dir_local)
@@ -1714,7 +2099,6 @@ func _spawn_fx_overlay(
 		var s_life: float = float(fx_mat.get_shader_parameter(&"smoke_lifetime"))
 		if s_life <= 0.0:
 			s_life = 0.75
-		max_duration = maxf(max_duration, s_life)
 
 		fx_mat.set_shader_parameter(&"smoke_origin_local", origin_local)
 		fx_mat.set_shader_parameter(&"smoke_seed", fx_seed + 17.3)
@@ -1730,6 +2114,7 @@ func _spawn_fx_overlay(
 
 	tw.chain().tween_callback(fx_poly.queue_free)
 
+
 func _spawn_resource_drops(count: int, origin_pos: Vector2 = Vector2.ZERO) -> void:
 	if resource_chunk_scene == null or count <= 0:
 		return
@@ -1738,7 +2123,7 @@ func _spawn_resource_drops(count: int, origin_pos: Vector2 = Vector2.ZERO) -> vo
 	rng.randomize()
 
 	var container := get_parent() if get_parent() != null else get_tree().current_scene
-	for i in range(count):
+	for _i in range(count):
 		var chunk := resource_chunk_scene.instantiate() as ResourceChunk
 		if chunk == null:
 			continue
@@ -1757,6 +2142,15 @@ func _spawn_resource_drops(count: int, origin_pos: Vector2 = Vector2.ZERO) -> vo
 
 
 func _get_unique_chunk_ids() -> Array[int]:
+	if not _chunks.is_empty():
+		var out: Array[int] = []
+		for cid_var in _chunks.keys():
+			out.append(int(cid_var))
+		return out
+	return _scan_unique_chunk_ids()
+
+
+func _scan_unique_chunk_ids() -> Array[int]:
 	var seen: Dictionary = {}
 	var out: Array[int] = []
 	for cid in _chunk_grid:
@@ -1764,17 +2158,6 @@ func _get_unique_chunk_ids() -> Array[int]:
 			seen[cid] = true
 			out.append(cid)
 	return out
-
-
-func _count_chunks_area(cids: Array) -> int:
-	var s: Dictionary = {}
-	for c_var in cids:
-		s[int(c_var)] = true
-	var count := 0
-	for cid in _chunk_grid:
-		if s.has(cid):
-			count += 1
-	return count
 
 
 func _compute_all_chunk_centroids_px() -> Dictionary:
@@ -1804,7 +2187,8 @@ func _compute_chunk_centroid_px(target_cid: int) -> Vector2:
 				sum += Vector2(float(x) + 0.5, float(y) + 0.5)
 				count += 1
 	return sum / float(maxi(count, 1))
-	
+
+
 func _trigger_debris_burst(origin_local: Vector2, dir_local: Vector2) -> void:
 	if _mat == null:
 		return

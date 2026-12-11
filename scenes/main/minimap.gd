@@ -631,9 +631,9 @@ func _update_holo_sprites() -> void:
 		if star_in_view:
 			var base_diam: float
 			if _galaxy_zoom_close:
-				base_diam = 34.0 if is_core else (26.0 if star_type == "yellow_star" else 22.0)
+				base_diam = 50.0 if is_core else (32.0 if star_type == "yellow_star" else 28.0)
 			else:
-				base_diam = 22.0 if is_core else (15.0 if star_type == "yellow_star" else 13.0)
+				base_diam = 80.0 if is_core else (64.0 if star_type == "yellow_star" else 48.0)
 			if i == _hover_sector_idx:
 				base_diam += 2.0
 
