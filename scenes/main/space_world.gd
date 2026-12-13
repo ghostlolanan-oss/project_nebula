@@ -65,10 +65,8 @@ const GALAXY_MARKER_SIZE: float = 6000.0
 
 @export_group("Celestial Controls")
 @export var live_sync_celestial_controls: bool = false
-@export var show_world_constellation_lines: bool = true
-@export var world_constellation_color: Color = Color(0.24, 0.72, 0.62, 0.16)
-@export var world_constellation_dash_len: float = 140.0
-@export var world_constellation_gap_len: float = 160.0
+@export_range(0.01, 0.5, 0.005) var host_star_parallax: float = 0.25
+@export_range(0.0, 1.0, 0.05) var host_star_zoom_coupling: float = 0.55
 
 @export_group("Camera Zoom")
 @export var zoom_in_level: float = 2.0
@@ -105,6 +103,10 @@ var _star_light: PointLight2D
 var _active_star_pos: Vector2 = Vector2.ZERO
 var _active_star_type: String = "yellow_star_system"
 
+# Dedicated parallax background layer for host stars (sits behind planets, in front of starfields)
+var _host_star_layer: CanvasLayer = null
+var _live_host_stars: Dictionary = {} # system_seed -> { "node": CelestialBody, "world_pos": Vector2, "body": Dictionary }
+
 var _galactic_core_visual: CelestialBody = null
 var _galactic_core_data: Dictionary = {}
 var _jump_gate_markers: Array[Sprite2D] = []
@@ -112,10 +114,9 @@ var _last_celestial_fingerprint: int = 0
 
 var system_cache: Dictionary = {}
 var system_roots: Dictionary = {}
-var system_constellation_nodes: Dictionary = {}
 var live_bodies: Dictionary = {}
 var live_clusters: Dictionary = {}
-var system_clusters_state: Dictionary = {}    # system_seed -> Array[Dictionary] (active clusters)
+var system_clusters_state: Dictionary = {}      # system_seed -> Array[Dictionary] (active clusters)
 var lingering_bg_clusters: Array[Dictionary] = [] # depleted clusters kept alive until player flies away
 var _cluster_respawn_queue: Array[Dictionary] = []
 var _next_cluster_id: int = 100000
@@ -138,9 +139,11 @@ func _ready() -> void:
 
 	_setup_camera_zoom()
 	_setup_space_background()
+	_setup_host_star_layer()
 	_setup_star_light()
 	_resolve_asteroid_cluster_scene()
 	_update_streaming()
+	_update_background_host_stars()
 	_setup_raider_spawner()
 
 	print(
@@ -170,6 +173,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	_world_elapsed_time += delta
 	_update_star_light()
+	_update_background_host_stars()
 
 	streaming_timer += delta
 	if streaming_timer >= streaming_interval:
@@ -181,17 +185,93 @@ func _process(delta: float) -> void:
 				UniverseGenerator.invalidate_body_config_cache()
 				refresh_live_celestial_bodies()
 		_refresh_nearest_star()
-		_sync_constellation_line_visibility()
 		_mark_nearby_systems_discovered()
 		_process_cluster_respawns()
 		_update_streaming()
 
 
-func _sync_constellation_line_visibility() -> void:
-	for sys_seed in system_constellation_nodes:
-		var line_node := system_constellation_nodes[sys_seed] as Node2D
-		if line_node != null and is_instance_valid(line_node):
-			line_node.visible = show_world_constellation_lines
+# --------------------------------------------------
+# PARALLAX BACKGROUND HOST STARS
+# --------------------------------------------------
+
+func _setup_host_star_layer() -> void:
+	_host_star_layer = CanvasLayer.new()
+	_host_star_layer.name = "HostStarBackgroundLayer"
+	_host_star_layer.layer = -5 # In front of SpaceBackground (-10), behind WorldContainer (0)
+	add_child(_host_star_layer)
+
+
+func _update_background_host_stars() -> void:
+	if _host_star_layer == null or player_ship == null:
+		return
+
+	var vp_size := get_viewport().get_visible_rect().size
+	if vp_size.x <= 1.0 or vp_size.y <= 1.0:
+		return
+
+	var cam_pos := player_ship.global_position
+	var cam_zoom := 1.0
+	if is_instance_valid(_cam):
+		cam_pos = _cam.get_screen_center_position()
+		cam_zoom = (_cam.zoom.x + _cam.zoom.y) * 0.5
+
+	var eff_zoom := lerpf(1.0, cam_zoom, host_star_zoom_coupling)
+	var half_vp := vp_size * 0.5
+	var active_range := UniverseGenerator.SYSTEM_RADIUS * 1.45
+	var active_range_sq := active_range * active_range
+	var keep_seeds: Dictionary = {}
+
+	for record in system_records:
+		var sys_type: String = str(record["type"])
+		if sys_type == "jump_gate" or sys_type == "black_hole_system":
+			continue
+
+		var sys_pos: Vector2 = record["world_pos"]
+		if cam_pos.distance_squared_to(sys_pos) > active_range_sq:
+			continue
+
+		var sys_seed: int = int(record["system_seed"])
+		keep_seeds[sys_seed] = true
+
+		if not _live_host_stars.has(sys_seed):
+			var data := _get_system_data(record)
+			var bodies: Array = data.get("bodies", [])
+			if bodies.is_empty():
+				continue
+			var star_body: Dictionary = bodies[0]
+			if not bool(star_body.get("is_background_star", false)):
+				continue
+
+			var star_type: String = str(star_body["type"])
+			star_body["size_px"] = UniverseGenerator.get_body_world_diameter(star_type)
+			star_body["render_config"] = UniverseGenerator.get_body_render_config(star_type)
+
+			var star_visual := CELESTIAL_BODY_SCENE.instantiate() as CelestialBody
+			star_visual.name = "BgHostStar_%d" % sys_seed
+			star_visual.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+			_host_star_layer.add_child(star_visual)
+			star_visual.setup(star_body, Vector2.ZERO, 1.0)
+
+			_live_host_stars[sys_seed] = {
+				"node": star_visual,
+				"world_pos": sys_pos,
+				"body": star_body,
+			}
+
+		var entry: Dictionary = _live_host_stars[sys_seed]
+		var visual := entry["node"] as CelestialBody
+		if visual != null and is_instance_valid(visual):
+			var screen_offset := (sys_pos - cam_pos) * host_star_parallax * eff_zoom
+			visual.position = half_vp + screen_offset
+			visual.scale = Vector2.ONE * eff_zoom
+
+	for existing_seed in _live_host_stars.keys():
+		if not keep_seeds.has(existing_seed):
+			var entry: Dictionary = _live_host_stars[existing_seed]
+			var visual := entry["node"] as Node2D
+			if visual != null and is_instance_valid(visual):
+				visual.queue_free()
+			_live_host_stars.erase(existing_seed)
 
 
 # Live-applies UniverseGenerator render & scaling changes to all spawned celestial bodies.
@@ -215,6 +295,18 @@ func refresh_live_celestial_bodies() -> void:
 			var shape := entry["interact_shape"] as CircleShape2D
 			if shape != null:
 				shape.radius = (new_size * 0.5) + 120.0
+
+	for sys_seed in _live_host_stars:
+		var entry: Dictionary = _live_host_stars[sys_seed]
+		var star_body: Dictionary = entry["body"]
+		var star_type: String = str(star_body["type"])
+		var new_size := UniverseGenerator.get_body_world_diameter(star_type)
+		var cfg := UniverseGenerator.get_body_render_config(star_type)
+		star_body["size_px"] = new_size
+		star_body["render_config"] = cfg
+		var visual := entry["node"] as CelestialBody
+		if visual != null and is_instance_valid(visual):
+			visual.apply_render_config(cfg, new_size)
 
 	if _galactic_core_visual != null and is_instance_valid(_galactic_core_visual) and not _galactic_core_data.is_empty():
 		var core_type: String = str(_galactic_core_data.get("type", "supermassive_black_hole"))
@@ -248,6 +340,7 @@ func is_system_discovered(system_seed: int) -> bool:
 
 func get_active_system_seed() -> int:
 	return _active_system_seed
+
 
 func get_system_map_data(sector_record: Dictionary) -> Dictionary:
 	return _get_system_data(sector_record)
@@ -343,13 +436,14 @@ func _find_start_position() -> Vector2:
 					bodies[i]["type"] = "earth_like"
 					bodies[i]["size_px"] = UniverseGenerator.get_body_world_diameter("earth_like")
 					bodies[i]["render_config"] = UniverseGenerator.get_body_render_config("earth_like")
+					bodies[i]["has_ring"] = false
 					break
 
 		if home_idx != -1:
 			var planet: Dictionary = bodies[home_idx]
 			planet["is_populated_homeworld"] = true
 			var planet_pos := positions[home_idx]
-			var away := planet_pos.normalized()
+			var away := planet_pos.normalized() if planet_pos.length_squared() > 1.0 else Vector2.RIGHT
 			var visual_scale: float = float(planet.get("render_config", {}).get("visual_scale", 1.0))
 			var safe_radius: float = float(planet["size_px"]) * 0.5 * maxf(1.0, visual_scale)
 			return sys_pos + planet_pos + away * (safe_radius + 600.0)
@@ -404,7 +498,7 @@ func _spawn_galaxy_markers(systems: Array, core: Dictionary) -> void:
 
 		var black_hole := CELESTIAL_BODY_SCENE.instantiate() as CelestialBody
 		core_node.add_child(black_hole)
-		black_hole.setup(core, Vector2.ZERO)
+		black_hole.setup(core, Vector2.ZERO, 1.0)
 
 		_galactic_core_visual = black_hole
 		_galactic_core_data = core
@@ -488,6 +582,10 @@ func _update_streaming() -> void:
 		var positions: PackedVector2Array = data.get("positions", UniverseGenerator.get_body_positions(bodies))
 
 		for body in bodies:
+			# Background parallax host stars are rendered on HostStarBackgroundLayer, not in WorldContainer
+			if bool(body.get("is_background_star", false)):
+				continue
+
 			var index: int = body["index"]
 			var body_type: String = str(body["type"])
 			var body_radius: float = maxf(
@@ -531,7 +629,7 @@ func _update_streaming() -> void:
 
 
 # --------------------------------------------------
-# CELESTIAL BODY SPAWNING & WORLD CONSTELLATION LINES
+# CELESTIAL BODY SPAWNING (NO DOTTED LINES IN MAIN WORLD)
 # --------------------------------------------------
 
 func _get_system_root(record: Dictionary) -> Node2D:
@@ -549,73 +647,7 @@ func _get_system_root(record: Dictionary) -> Node2D:
 	live_bodies[system_seed] = {}
 	live_clusters[system_seed] = {}
 
-	# Add subtle dashed world-space constellation lines for this system
-	var data := _get_system_data(record)
-	var line_layer := _build_constellation_line_node(data)
-	if line_layer != null:
-		line_layer.visible = show_world_constellation_lines
-		root.add_child(line_layer)
-		system_constellation_nodes[system_seed] = line_layer
-
 	return root
-
-
-class _ConstellationLineDrawer extends Node2D:
-	var segments: PackedVector2Array = PackedVector2Array()
-	var line_color: Color = Color(0.50, 0.72, 0.96, 0.16)
-	var line_width: float = 4.0
-
-	func _draw() -> void:
-		if segments.size() >= 2:
-			draw_multiline(segments, line_color, line_width, false)
-
-
-func _build_constellation_line_node(data: Dictionary) -> Node2D:
-	var edges: Array = data.get("constellation_edges", [])
-	if edges.is_empty():
-		return null
-
-	var bodies: Array = data["bodies"]
-	var positions: PackedVector2Array = data.get("positions", UniverseGenerator.get_body_positions(bodies))
-	var segments := PackedVector2Array()
-
-	var seg_step := maxf(world_constellation_dash_len + world_constellation_gap_len, 40.0)
-	var dash_len := maxf(world_constellation_dash_len, 16.0)
-
-	for edge in edges:
-		var e: Vector2i = edge
-		var a := positions[e.x]
-		var b := positions[e.y]
-		var delta := b - a
-		var dist := delta.length()
-		if dist < 200.0:
-			continue
-
-		var dir := delta / dist
-		var pad_a: float = float(bodies[e.x]["size_px"]) * 0.65
-		var pad_b: float = float(bodies[e.y]["size_px"]) * 0.65
-		var start_d := pad_a
-		var end_d := dist - pad_b
-		if end_d <= start_d + 40.0:
-			continue
-
-		var d := start_d
-		while d < end_d:
-			var seg_end := minf(d + dash_len, end_d)
-			segments.append(a + dir * d)
-			segments.append(a + dir * seg_end)
-			d += seg_step
-
-	if segments.is_empty():
-		return null
-
-	var holder := _ConstellationLineDrawer.new()
-	holder.name = "ConstellationLines"
-	holder.z_index = -9
-	holder.segments = segments
-	holder.line_color = world_constellation_color
-	holder.line_width = 4.0
-	return holder
 
 
 func _spawn_body(record: Dictionary, body: Dictionary, local_pos: Vector2) -> void:
@@ -635,8 +667,12 @@ func _spawn_body(record: Dictionary, body: Dictionary, local_pos: Vector2) -> vo
 	if CelestialBody.RECIPES.has(body_type):
 		visual = CELESTIAL_BODY_SCENE.instantiate() as CelestialBody
 		body_node.add_child(visual)
-		var dir_to_star := (-local_pos).normalized() if local_pos.length_squared() > 0.001 else Vector2.ZERO
-		visual.setup(body, dir_to_star)
+		# Host star sits in the background at local Vector2.ZERO:
+		# bodies near the center are backlit (mostly shadow), outer bodies are side-lit.
+		var dist_from_star := local_pos.length()
+		var dir_to_star := (-local_pos / dist_from_star) if dist_from_star > 1.0 else Vector2.UP
+		var dist_norm := clampf(dist_from_star / (UniverseGenerator.SYSTEM_RADIUS * 0.55), 0.0, 1.0)
+		visual.setup(body, dir_to_star, dist_norm)
 
 	var interact_area := Area2D.new()
 	var col_shape := CollisionShape2D.new()
@@ -646,7 +682,6 @@ func _spawn_body(record: Dictionary, body: Dictionary, local_pos: Vector2) -> vo
 	interact_area.add_child(col_shape)
 	interact_area.body_entered.connect(_on_body_approached.bind(body))
 	body_node.add_child(interact_area)
-	
 
 	root.add_child(body_node)
 	live_bodies[system_seed][int(body["index"])] = {
@@ -655,7 +690,7 @@ func _spawn_body(record: Dictionary, body: Dictionary, local_pos: Vector2) -> vo
 		"body": body,
 		"interact_shape": circle,
 	}
-	
+
 	if bool(body.get("is_populated_homeworld", false)) and populated_planet_scene != null:
 		var overlay := populated_planet_scene.instantiate() as PopulatedPlanetOverlay
 		if overlay != null:
@@ -705,7 +740,6 @@ func _spawn_asteroid_cluster(record: Dictionary, cluster_data: Dictionary) -> vo
 		live_clusters[system_seed] = {}
 
 	var c_id: int = int(cluster_data.get("id", cluster_data["index"]))
-	# Strictly guarantee only ONE cluster scene instantiates per marker
 	if live_clusters[system_seed].has(c_id):
 		return
 
@@ -851,7 +885,6 @@ func _release_system(system_seed: int) -> void:
 	if system_roots.has(system_seed):
 		(system_roots[system_seed] as Node2D).queue_free()
 		system_roots.erase(system_seed)
-	system_constellation_nodes.erase(system_seed)
 	live_bodies.erase(system_seed)
 	live_clusters.erase(system_seed)
 	for i in range(lingering_bg_clusters.size() - 1, -1, -1):
@@ -866,6 +899,8 @@ func _on_body_approached(entering_node: Node2D, body_data: Dictionary) -> void:
 
 # --------------------------------------------------
 # RADAR  (queried by the minimap every frame)
+# Minimap shows ONLY planet constellations, moon branches, asteroid clusters,
+# and jump gates. Stars and black holes are excluded from the minimap.
 # --------------------------------------------------
 
 func get_radar_data(
@@ -883,20 +918,22 @@ func get_radar_data(
 		var dist := center.distance_to(sys_pos)
 		var sys_type: String = record["type"]
 
-		var detailed: bool = (
-			show_bodies
-			and sys_type != "jump_gate"
-			and dist <= half * 1.65 + UniverseGenerator.SYSTEM_RADIUS
-		)
+		# Black holes (and their doomed stars) never appear on the minimap
+		if sys_type == "black_hole_system":
+			continue
 
-		if not detailed:
+		if sys_type == "jump_gate":
 			if dist <= half * 1.75:
-				var marker_type: String = MARKER_BODY.get(sys_type, "yellow_star")
 				contacts.append({
 					"pos": sys_pos,
-					"kind": "gate" if sys_type == "jump_gate" else "system",
-					"color": UniverseGenerator.BODY_COLOR[marker_type],
+					"kind": "gate",
+					"type": "jump_gate",
+					"has_ring": false,
+					"color": UniverseGenerator.COLOR_JUMP_GATE,
 				})
+			continue
+
+		if not show_bodies or dist > half * 1.65 + UniverseGenerator.SYSTEM_RADIUS:
 			continue
 
 		var data := _get_system_data(record)
@@ -906,25 +943,43 @@ func get_radar_data(
 		var edges: Array = data.get("constellation_edges", [])
 		for edge in edges:
 			var e: Vector2i = edge
+			if e.x < 0 or e.y < 0 or e.x >= bodies.size() or e.y >= bodies.size():
+				continue
+			var class_a: String = str(bodies[e.x]["class"])
+			var class_b: String = str(bodies[e.y]["class"])
+			if class_a == "star" or class_b == "star":
+				continue
+			var is_moon_edge := (class_a == "moon" or class_b == "moon")
+			if is_moon_edge and not show_moons:
+				continue
 			constellation_lines.append({
 				"a": sys_pos + positions[e.x],
 				"b": sys_pos + positions[e.y],
+				"is_moon_branch": is_moon_edge,
 			})
 
 		for body in bodies:
-			var body_class: String = body["class"]
+			var body_class: String = str(body["class"])
+			# Exclude host stars & black holes from minimap markers
+			if body_class == "star":
+				continue
 			if body_class == "moon" and not show_moons:
 				continue
+			var body_type: String = str(body["type"])
 			contacts.append({
 				"pos": sys_pos + positions[int(body["index"])],
 				"kind": body_class,
-				"color": UniverseGenerator.BODY_COLOR.get(str(body["type"]), Color.WHITE),
+				"type": body_type,
+				"has_ring": bool(body.get("has_ring", body_type == "gas_giant")),
+				"color": UniverseGenerator.BODY_COLOR.get(body_type, Color.WHITE),
 			})
 
 		for cluster_data in _get_active_system_clusters(record):
 			contacts.append({
 				"pos": sys_pos + (cluster_data["pos"] as Vector2),
 				"kind": "asteroid_cluster",
+				"type": "asteroid_cluster",
+				"has_ring": false,
 				"color": UniverseGenerator.COLOR_ASTEROID_CLUSTER,
 			})
 
@@ -932,6 +987,7 @@ func get_radar_data(
 		"contacts": contacts,
 		"constellation_lines": constellation_lines,
 	}
+
 
 func get_radar_contacts(
 	center: Vector2,

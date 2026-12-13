@@ -5,7 +5,8 @@ extends Node2D
 
 @export_group("Look")
 @export_range(16.0, 4096.0, 2.0) var default_resolution_px: float = 300.0
-@export var light_distance: float = 0.35 # how far the light sits from the centre (0-0.5)
+@export var light_distance_near_star: float = 0.92 # backlit / mostly shadow when near system center
+@export var light_distance_far_star: float = 0.42  # side-lit crescent when far from system center
 
 @export_group("Editor preview (F6)")
 @export var preview_type: String = ""    # e.g. lava, ice, gas_giant, red_dwarf, black_hole, supermassive_black_hole
@@ -19,8 +20,7 @@ extends Node2D
 const SHADER_DIR := "res://shaders/"
 
 # Each recipe = list of layers (bottom -> top) + palettes.
-# layer keys: shader, scale, pal, lit, animate, shift_scale, seed_offset,
-#             time_k, time_mult, params (fixed), rand (param -> [min, max])
+# Every celestial body type uses a fixed shader "size" value (no randomized size ranges).
 const RECIPES: Dictionary = {
 	"mercury_like": {
 		"hue_range": 0.5, "sat_mul": 0.6,
@@ -30,11 +30,9 @@ const RECIPES: Dictionary = {
 		},
 		"layers": [
 			{"shader": "NoAtmosphere", "pal": "ground",
-			 "params": {"time_speed": 0.4, "dither_size": 2.0, "light_border_1": 0.615, "light_border_2": 0.729, "OCTAVES": 4, "should_dither": true},
-			 "rand": {"size": [6.0, 10.0]}},
+			 "params": {"time_speed": 0.4, "dither_size": 2.0, "light_border_1": 0.615, "light_border_2": 0.729, "size": 8.0, "OCTAVES": 4, "should_dither": true}},
 			{"shader": "Craters", "pal": "craters",
-			 "params": {"time_speed": 0.001, "light_border": 0.465},
-			 "rand": {"size": [4.0, 7.0]}},
+			 "params": {"time_speed": 0.001, "light_border": 0.465, "size": 5.0}},
 		],
 	},
 	"moon": {"inherit": "mercury_like", "hue_range": 0.0, "sat_mul": 0.08},
@@ -48,14 +46,12 @@ const RECIPES: Dictionary = {
 		},
 		"layers": [
 			{"shader": "NoAtmosphere", "pal": "ground",
-			 "params": {"time_speed": 0.2, "dither_size": 2.0, "light_border_1": 0.4, "light_border_2": 0.6, "OCTAVES": 3, "should_dither": true},
-			 "rand": {"size": [8.0, 12.0]}},
+			 "params": {"time_speed": 0.2, "dither_size": 2.0, "light_border_1": 0.4, "light_border_2": 0.6, "size": 10.0, "OCTAVES": 3, "should_dither": true}},
 			{"shader": "Craters", "pal": "craters",
-			 "params": {"time_speed": 0.2, "light_border": 0.4},
-			 "rand": {"size": [3.0, 5.0]}},
+			 "params": {"time_speed": 0.2, "light_border": 0.4, "size": 4.0}},
 			{"shader": "Rivers", "pal": "rivers",
-			 "params": {"time_speed": 0.2, "light_border_1": 0.019, "light_border_2": 0.036, "OCTAVES": 4},
-			 "rand": {"size": [8.0, 12.0], "river_cutoff": [0.5, 0.62]}},
+			 "params": {"time_speed": 0.2, "light_border_1": 0.019, "light_border_2": 0.036, "size": 10.0, "OCTAVES": 4},
+			 "rand": {"river_cutoff": [0.5, 0.62]}},
 		],
 	},
 
@@ -64,8 +60,7 @@ const RECIPES: Dictionary = {
 		"palettes": {"land": ["ff8933", "e64539", "ad2f45", "52333f", "3d2936"]},
 		"layers": [
 			{"shader": "DryTerran", "pal": "land",
-			 "params": {"light_distance1": 0.362, "light_distance2": 0.525, "time_speed": 0.1, "dither_size": 2.0, "n_colors": 5, "OCTAVES": 3, "should_dither": true},
-			 "rand": {"size": [6.0, 10.0]}},
+			 "params": {"light_distance1": 0.362, "light_distance2": 0.525, "time_speed": 0.1, "dither_size": 2.0, "n_colors": 5, "size": 8.0, "OCTAVES": 3, "should_dither": true}},
 		],
 	},
 
@@ -78,14 +73,13 @@ const RECIPES: Dictionary = {
 		},
 		"layers": [
 			{"shader": "PlanetUnder", "pal": "water",
-			 "params": {"time_speed": 0.1, "dither_size": 2.0, "light_border_1": 0.4, "light_border_2": 0.6, "OCTAVES": 3, "should_dither": true},
-			 "rand": {"size": [4.0, 7.0]}},
+			 "params": {"time_speed": 0.1, "dither_size": 2.0, "light_border_1": 0.4, "light_border_2": 0.6, "size": 5.0, "OCTAVES": 3, "should_dither": true}},
 			{"shader": "PlanetLandmass", "pal": "land",
-			 "params": {"time_speed": 0.2, "dither_size": 2.0, "light_border_1": 0.32, "light_border_2": 0.534, "OCTAVES": 6},
-			 "rand": {"size": [3.0, 6.0], "land_cutoff": [0.58, 0.68]}},
+			 "params": {"time_speed": 0.2, "dither_size": 2.0, "light_border_1": 0.32, "light_border_2": 0.534, "size": 4.0, "OCTAVES": 6},
+			 "rand": {"land_cutoff": [0.58, 0.68]}},
 			{"shader": "Clouds", "pal": "clouds", "shift_scale": 0.0,
-			 "params": {"time_speed": 0.47, "stretch": 2.0, "cloud_curve": 1.3, "light_border_1": 0.52, "light_border_2": 0.62, "OCTAVES": 2},
-			 "rand": {"size": [6.0, 9.0], "cloud_cover": [0.3, 0.55]}},
+			 "params": {"time_speed": 0.47, "stretch": 2.0, "cloud_curve": 1.3, "light_border_1": 0.52, "light_border_2": 0.62, "size": 7.0, "OCTAVES": 2},
+			 "rand": {"cloud_cover": [0.3, 0.55]}},
 		],
 	},
 
@@ -100,8 +94,8 @@ const RECIPES: Dictionary = {
 			{"shader": "PlanetUnder", "pal": "land",
 			 "params": {"time_speed": 0.25, "dither_size": 2.0, "light_border_1": 0.48, "light_border_2": 0.632, "size": 8.0, "OCTAVES": 2, "should_dither": true}},
 			{"shader": "IceLand", "pal": "lakes",
-			 "params": {"time_speed": 0.2, "light_border_1": 0.024, "light_border_2": 0.047, "OCTAVES": 3},
-			 "rand": {"size": [8.0, 12.0], "lake_cutoff": [0.5, 0.6]}},
+			 "params": {"time_speed": 0.2, "light_border_1": 0.024, "light_border_2": 0.047, "size": 10.0, "OCTAVES": 3},
+			 "rand": {"lake_cutoff": [0.5, 0.6]}},
 			{"shader": "Clouds", "pal": "clouds", "shift_scale": 0.0,
 			 "params": {"time_speed": 0.1, "stretch": 2.5, "cloud_curve": 1.3, "light_border_1": 0.566, "light_border_2": 0.781, "size": 4.0, "OCTAVES": 4},
 			 "rand": {"cloud_cover": [0.4, 0.6]}},
@@ -187,6 +181,7 @@ var _anim_speed_mult: float = 1.0
 var _time: float = 0.0
 var _built: bool = false
 var _on_screen: bool = true
+var _disable_culling: bool = false
 var _vis_notifier: VisibleOnScreenNotifier2D = null
 
 
@@ -209,12 +204,16 @@ func _ready() -> void:
 				"z_index": 0,
 			},
 		},
-		Vector2(-1.0, -1.0).normalized()
+		Vector2(-1.0, -1.0).normalized(),
+		0.85
 	)
 
 
-# body: dictionary from UniverseGenerator. dir_to_star: normalized direction body -> star.
-func setup(body: Dictionary, dir_to_star: Vector2) -> void:
+# body: dictionary from UniverseGenerator.
+# dir_to_star: normalized 2D direction body -> central background star.
+# dist_to_star_norm: 0.0 when directly in front of the background star (mostly shadow),
+#                    1.0 when far from system center (side-lit crescent).
+func setup(body: Dictionary, dir_to_star: Vector2, dist_to_star_norm: float = 1.0) -> void:
 	if _built:
 		_clear_generated_layers()
 
@@ -222,6 +221,7 @@ func setup(body: Dictionary, dir_to_star: Vector2) -> void:
 	if not RECIPES.has(type):
 		type = "mercury_like"
 	_body_type = type
+	_disable_culling = bool(body.get("is_background_star", false)) or bool(body.get("disable_culling", false))
 
 	var recipe: Dictionary = RECIPES[type]
 	var layout: Dictionary = recipe
@@ -252,7 +252,7 @@ func setup(body: Dictionary, dir_to_star: Vector2) -> void:
 	var hue_shift: float = rng.randf_range(-1.0, 1.0) * hue_range
 	var base_seed: float = rng.randf_range(1.0, 10.0)
 	var tilt: float = rng.randf_range(0.0, 6.28)
-	var light: Vector2 = Vector2(0.5, 0.5) + dir_to_star * light_distance
+	var light: Vector2 = _compute_backlit_origin(dir_to_star, dist_to_star_norm)
 
 	var tex: ImageTexture = _get_white_tex()
 
@@ -370,7 +370,19 @@ func apply_render_config(cfg: Dictionary, new_world_size: float = -1.0) -> void:
 	_sync_visibility_and_process()
 
 
+func _compute_backlit_origin(dir_to_star: Vector2, dist_to_star_norm: float) -> Vector2:
+	# Planets near the center sit directly in front of the background star -> pushed-out light_origin
+	# produces deep backlit shadow across most of the disk. Outer planets see a fuller side-lit phase.
+	var t := clampf(dist_to_star_norm, 0.0, 1.0)
+	var eff_dist := lerpf(light_distance_near_star, light_distance_far_star, t)
+	var dir := dir_to_star.normalized() if dir_to_star.length_squared() > 0.0001 else Vector2.UP
+	return Vector2(0.5, 0.5) + dir * eff_dist
+
+
 func _update_visibility_notifier(visual_scale: float, effect_layer_scale: float) -> void:
+	if _disable_culling:
+		_on_screen = true
+		return
 	var max_scale := 1.0
 	for rec in _layer_records:
 		var base_s: float = float(rec["base_layer_scale"])
@@ -407,9 +419,9 @@ func _sync_visibility_and_process() -> void:
 	set_process(should_process)
 
 
-# Call this as the body orbits so its day/night side keeps facing the star.
-func set_light_direction(dir_to_star: Vector2) -> void:
-	var light: Vector2 = Vector2(0.5, 0.5) + dir_to_star * light_distance
+# Updates the day/night terminator relative to the central background star.
+func set_light_direction(dir_to_star: Vector2, dist_to_star_norm: float = 1.0) -> void:
+	var light: Vector2 = _compute_backlit_origin(dir_to_star, dist_to_star_norm)
 	for mat in _lit_mats:
 		mat.set_shader_parameter("light_origin", light)
 

@@ -13,7 +13,7 @@ uniform float pixels : hint_range(16.0, 1024.0, 2.0) = 240.0;
 uniform float rotation : hint_range(0.0, 6.283185) = 0.22;
 uniform float seed : hint_range(1.0, 100.0) = 6.3;
 uniform float outline_width_px : hint_range(1.0, 14.0, 0.5) = 4.0;
-uniform float roll_speed : hint_range(-0.2, 0.2, 0.002) = 0.09;
+uniform float roll_speed : hint_range(-0.2, 0.2, 0.002) = 0.01;
 
 group_uniforms Lighting;
 uniform vec2 light_origin = vec2(0.25, 0.25);

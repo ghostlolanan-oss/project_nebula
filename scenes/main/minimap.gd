@@ -1,17 +1,17 @@
 extends TextureRect
 
 @export_group("Minimap")
-@export var compact_size: Vector2i = Vector2i(200, 200)
-@export var expanded_minimap_size: Vector2i = Vector2i(400, 300)
-@export var range_2x: float = 50000.0 # Local constellation neighborhood + moons
-@export var range_4x: float = 100000.0 # Covers roughly one full star system (diameter ~56k)
+@export var compact_size: Vector2i = Vector2i(300, 300)
+@export var expanded_minimap_size: Vector2i = Vector2i(480, 360)
+@export var range_2x: float = 10000.0  # Local constellation neighborhood + moon branches
+@export var range_4x: float = 30000.0 # Covers roughly one full star system
 @export var start_at_4x: bool = true
 
 @export_group("Isometric Galaxy Map")
 @export_range(1, 4, 1) var galaxy_pixel_scale: int = 1
-@export var galaxy_wide_world_span: float = 445000.0  # Level 1 (WIDE): regional cluster (~4 sectors), never full galaxy
-@export var galaxy_close_world_span: float = 145000.0  # Level 2 (CLOSE): zoomed into system + circling grid planets
-@export var holo_planet_orbit_speed: float = 0.24     # Gentle holographic circling speed (0.0 = static angles)
+@export var galaxy_wide_world_span: float = 445000.0  # Level 1 (WIDE): regional cluster (~4 sectors)
+@export var galaxy_close_world_span: float = 145000.0 # Level 2 (CLOSE): zoomed into system + orbiting grid planets
+@export var holo_planet_orbit_speed: float = 0.12     # Calm holographic orbital drift (0.0 = static)
 @export var holo_orbit_scale: float = 0.86            # Keeps outer system rings neatly inside sector bounds
 
 const HOLO_SPHERE_SHADER_PATH := "res://shaders/holo_grid_sphere.gdshader"
@@ -27,6 +27,7 @@ const COL_FRAME_DIM := Color("#3a221c")
 const COL_FRAME_DIM_MINIMAP := Color("#1a3c3c")
 
 const COL_CONSTELLATION := Color("#2a6f68")
+const COL_CONSTELLATION_MOON := Color("#3e5868")
 const COL_RING_DOT := Color("#16303c")
 
 # Sector Visibility States (Fog of War)
@@ -65,72 +66,106 @@ const COL_TEXT_MINT := Color("#4ce0a8")
 const COL_TEXT_AMBER := Color("#f4b044")
 const COL_TEXT_ORANGE := Color("#f06636")
 
+# ---- Fixed Even-Integer Holo Diameters on Galaxy Map (No Size Ranges, No Hover Jumps) ----
+const HOLO_STAR_DIAMETER_WIDE := {
+	"supermassive_black_hole": 50.0,
+	"yellow_star": 35.0,
+	"red_dwarf": 25.0,
+	"neutron_star": 35.0,
+	"black_hole": 30.0,
+	"jump_gate": 25.0,
+}
+
+const HOLO_STAR_DIAMETER_CLOSE := {
+	"supermassive_black_hole": 52.0,
+	"yellow_star": 34.0,
+	"red_dwarf": 30.0,
+	"neutron_star": 26.0,
+	"black_hole": 34.0,
+	"jump_gate": 28.0,
+}
+
+const HOLO_BODY_DIAMETER_CLOSE := {
+	"gas_giant": 20.0,
+	"earth_like": 16.0,
+	"lava": 16.0,
+	"desert": 16.0,
+	"ice": 16.0,
+	"mercury_like": 12.0,
+	"moon": 10.0,
+	"yellow_star": 20.0,
+	"red_dwarf": 18.0,
+	"neutron_star": 16.0,
+}
+
 # ---- Wireframe Hologram Color Profiles per Celestial Body Type ----
+# Transparent interiors (core.a = 0.0) for planets/stars so objects behind them show through.
+# Denser grids (more lat/lon lines) and slower rotation speeds.
 const HOLO_PALETTES := {
 	"yellow_star": {
 		"line": Color("#f26b2e"), "glow": Color("#ffe56b"),
-		"core": Color(0.14, 0.05, 0.03, 0.90), "ring": Color("#ffb84d"),
-		"has_ring": false, "is_bh": false, "lat": 5.0, "lon": 8.0, "spin": 0.45,
+		"core": Color(0.14, 0.05, 0.03, 0.0), "ring": Color("#ffb84d"),
+		"has_ring": false, "is_bh": false, "lat": 10.0, "lon": 16.0, "spin": 0.10,
 	},
 	"red_dwarf": {
 		"line": Color("#de3d28"), "glow": Color("#ff9860"),
-		"core": Color(0.13, 0.03, 0.03, 0.90), "ring": Color("#ff7048"),
-		"has_ring": false, "is_bh": false, "lat": 4.0, "lon": 7.0, "spin": 0.55,
+		"core": Color(0.13, 0.03, 0.03, 0.0), "ring": Color("#ff7048"),
+		"has_ring": false, "is_bh": false, "lat": 9.0, "lon": 14.0, "spin": 0.12,
 	},
 	"neutron_star": {
 		"line": Color("#38b8ff"), "glow": Color("#e4fbff"),
-		"core": Color(0.03, 0.08, 0.14, 0.90), "ring": Color("#7ce4ff"),
-		"has_ring": false, "is_bh": false, "lat": 5.0, "lon": 8.0, "spin": 1.35,
+		"core": Color(0.03, 0.08, 0.14, 0.0), "ring": Color("#7ce4ff"),
+		"has_ring": false, "is_bh": false, "lat": 9.0, "lon": 14.0, "spin": 0.24,
 	},
 	"black_hole": {
 		"line": Color("#f07830"), "glow": Color("#fff0b5"),
-		"core": Color(0.02, 0.01, 0.03, 0.98), "ring": Color("#f05a28"),
-		"has_ring": true, "is_bh": true, "lat": 4.0, "lon": 6.0, "spin": 0.95,
+		"core": Color(0.02, 0.01, 0.03, 0.98), "ring": Color("#e84e24"),
+		"has_ring": true, "is_bh": true, "lat": 6.0, "lon": 10.0, "spin": 0.24,
 	},
 	"supermassive_black_hole": {
 		"line": Color("#ff8a36"), "glow": Color("#fff7c8"),
-		"core": Color(0.02, 0.01, 0.03, 0.99), "ring": Color("#f25424"),
-		"has_ring": true, "is_bh": true, "lat": 5.0, "lon": 8.0, "spin": 0.75,
+		"core": Color(0.02, 0.01, 0.03, 0.99), "ring": Color("#f24a20"),
+		"has_ring": true, "is_bh": true, "lat": 8.0, "lon": 12.0, "spin": 0.20,
 	},
 	"jump_gate": {
 		"line": Color("#3ae6b8"), "glow": Color("#c8fff0"),
-		"core": Color(0.04, 0.12, 0.11, 0.85), "ring": Color("#4ce8c8"),
-		"has_ring": true, "is_bh": false, "lat": 3.0, "lon": 6.0, "spin": 0.85,
+		"core": Color(0.04, 0.12, 0.11, 0.0), "ring": Color("#4ce8c8"),
+		"has_ring": true, "is_bh": false, "lat": 6.0, "lon": 10.0, "spin": 0.16,
 	},
 	"earth_like": {
 		"line": Color("#3de098"), "glow": Color("#b4ffe0"),
-		"core": Color(0.03, 0.11, 0.09, 0.90), "ring": Color("#54e6b0"),
-		"has_ring": false, "is_bh": false, "lat": 4.0, "lon": 6.0, "spin": 0.60,
+		"core": Color(0.03, 0.11, 0.09, 0.0), "ring": Color("#54e6b0"),
+		"has_ring": false, "is_bh": false, "lat": 8.0, "lon": 12.0, "spin": 0.11,
 	},
 	"gas_giant": {
-		"line": Color("#eb8d42"), "glow": Color("#ffe08a"),
-		"core": Color(0.12, 0.06, 0.04, 0.90), "ring": Color("#f2b655"),
-		"has_ring": true, "is_bh": false, "lat": 5.0, "lon": 8.0, "spin": 0.50,
+		"line": Color("#a864e0"), "glow": Color("#7ef2b8"),
+		"core": Color(0.08, 0.04, 0.10, 0.0), "ring": Color("#8ce0b0"),
+		"has_ring": true, "is_bh": false, "lat": 10.0, "lon": 16.0, "spin": 0.09,
 	},
 	"lava": {
-		"line": Color("#f04e2c"), "glow": Color("#ffc247"),
-		"core": Color(0.14, 0.04, 0.03, 0.92), "ring": Color("#ff7838"),
-		"has_ring": false, "is_bh": false, "lat": 4.0, "lon": 6.0, "spin": 0.65,
+		"line": Color("#e04a2b"), "glow": Color("#ffb847"),
+		"core": Color(0.14, 0.04, 0.03, 0.0), "ring": Color("#ff7838"),
+		"has_ring": false, "is_bh": false, "lat": 8.0, "lon": 12.0, "spin": 0.12,
 	},
 	"desert": {
 		"line": Color("#e09848"), "glow": Color("#ffe099"),
-		"core": Color(0.11, 0.07, 0.03, 0.90), "ring": Color("#f0b868"),
-		"has_ring": false, "is_bh": false, "lat": 4.0, "lon": 6.0, "spin": 0.52,
+		"core": Color(0.11, 0.07, 0.03, 0.0), "ring": Color("#f0b868"),
+		"has_ring": false, "is_bh": false, "lat": 8.0, "lon": 12.0, "spin": 0.10,
 	},
 	"ice": {
 		"line": Color("#64ccf2"), "glow": Color("#e0f8ff"),
-		"core": Color(0.04, 0.09, 0.13, 0.90), "ring": Color("#9ce8ff"),
-		"has_ring": false, "is_bh": false, "lat": 4.0, "lon": 6.0, "spin": 0.48,
+		"core": Color(0.04, 0.09, 0.13, 0.0), "ring": Color("#9ce8ff"),
+		"has_ring": false, "is_bh": false, "lat": 8.0, "lon": 12.0, "spin": 0.09,
 	},
 	"mercury_like": {
 		"line": Color("#9eb2c4"), "glow": Color("#e0ecf5"),
-		"core": Color(0.07, 0.08, 0.10, 0.90), "ring": Color("#b8cad9"),
-		"has_ring": false, "is_bh": false, "lat": 3.0, "lon": 5.0, "spin": 0.45,
+		"core": Color(0.07, 0.08, 0.10, 0.0), "ring": Color("#b8cad9"),
+		"has_ring": false, "is_bh": false, "lat": 7.0, "lon": 10.0, "spin": 0.09,
 	},
 	"moon": {
 		"line": Color("#8ca2b5"), "glow": Color("#d0e0ed"),
-		"core": Color(0.06, 0.07, 0.09, 0.88), "ring": Color("#a0b4c4"),
-		"has_ring": false, "is_bh": false, "lat": 3.0, "lon": 4.0, "spin": 0.70,
+		"core": Color(0.06, 0.07, 0.09, 0.0), "ring": Color("#a0b4c4"),
+		"has_ring": false, "is_bh": false, "lat": 6.0, "lon": 8.0, "spin": 0.12,
 	},
 }
 
@@ -166,13 +201,13 @@ var _galaxy_bounds: Rect2 = Rect2(-100000, -100000, 200000, 200000)
 var _sector_vis: PackedByteArray = PackedByteArray()
 var _local_sys_cache: Dictionary = {}
 
-# Minimap state (200x200 <-> 400x300 via TAB, 2X <-> 4X via V or click)
+# Minimap state (compact <-> expanded via TAB, 2X <-> 4X via V or click)
 var _minimap_large: bool = false
 var _mag_is_4x: bool = true
 
 # Isometric Galaxy Map state (M)
 var _galaxy_open: bool = false
-var _galaxy_zoom_close: bool = false # false = WIDE (regional + FoW), true = CLOSE (system + circling grid planets)
+var _galaxy_zoom_close: bool = false # false = WIDE (regional + FoW), true = CLOSE (system + orbiting grid planets)
 var _iso_cam_world: Vector2 = Vector2.ZERO
 var _is_dragging: bool = false
 var _drag_last_buf: Vector2 = Vector2.ZERO
@@ -184,12 +219,15 @@ var _viewport: SubViewport
 var _base_canvas: Node2D
 var _holo_layer: Node2D
 var _hud_canvas: Node2D
-var _buf_size: Vector2i = Vector2i(200, 200)
+var _buf_size: Vector2i = Vector2i(260, 260)
 
 # Pooled ShaderMaterial Sprite2D nodes for grid spheres (stars, planets, black holes, moons)
 var _holo_shader: Shader
 var _white_tex: ImageTexture
 var _holo_pool: Array[Dictionary] = []
+
+# Pre-baked 1:1 pixel-art circle marker textures for minimap celestial bodies
+var _minimap_marker_cache: Dictionary = {}
 
 
 func _ready() -> void:
@@ -212,6 +250,8 @@ func _ready() -> void:
 	img.fill(Color.WHITE)
 	_white_tex = ImageTexture.create_from_image(img)
 
+	_bake_minimap_markers()
+
 	if ResourceLoader.exists(HOLO_SPHERE_SHADER_PATH):
 		_holo_shader = load(HOLO_SPHERE_SHADER_PATH) as Shader
 	else:
@@ -224,13 +264,15 @@ func _ready() -> void:
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_viewport.msaa_2d = Viewport.MSAA_DISABLED
 	_viewport.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
-	_viewport.snap_2d_transforms_to_pixel = true
+	# Explicit integer snapping in script avoids sub-pixel fight with snap_2d_transforms_to_pixel
+	_viewport.snap_2d_transforms_to_pixel = false
 	_viewport.snap_2d_vertices_to_pixel = false
 	add_child(_viewport)
 
 	_base_canvas = Node2D.new()
 	_base_canvas.name = "BaseCanvas"
 	_base_canvas.z_index = 0
+	_base_canvas.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_base_canvas.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_base_canvas.draw.connect(_on_base_draw)
 	_viewport.add_child(_base_canvas)
@@ -238,12 +280,15 @@ func _ready() -> void:
 	_holo_layer = Node2D.new()
 	_holo_layer.name = "HoloSpheresLayer"
 	_holo_layer.z_index = 100
+	# Critical: prevents Godot physics_interpolation from jittering pooled orbiting sprites in _process()
+	_holo_layer.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_holo_layer.visible = false
 	_viewport.add_child(_holo_layer)
 
 	_hud_canvas = Node2D.new()
 	_hud_canvas.name = "HudOverlayCanvas"
 	_hud_canvas.z_index = 2500
+	_hud_canvas.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_hud_canvas.visible = false
 	_hud_canvas.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_hud_canvas.draw.connect(_on_hud_draw)
@@ -274,12 +319,119 @@ func setup_minimap(player_ship: Node2D, world: Node) -> void:
 
 
 # --------------------------------------------------
-# LAYOUT & EXACT INTEGER PIXEL-BUFFER RESOLUTION
+# PRE-BAKED 1:1 PIXEL-ART MINIMAP MARKERS
+# 8x8..16x16 circles with darker outlines + 3px donut rings for ringed planets
+# --------------------------------------------------
+
+func _bake_minimap_markers() -> void:
+	_minimap_marker_cache.clear()
+
+	# Moons: 8x8 gray circle with darker gray outline
+	_minimap_marker_cache["moon"] = _make_circle_marker_tex(
+		8, Color("#9ca6b4"), Color("#c2cbd6"), Color("#444c58"), false
+	)
+	# Mercury-like: 10x10 pale stone circle with darker outline
+	_minimap_marker_cache["mercury_like"] = _make_circle_marker_tex(
+		10, Color("#b8ad96"), Color("#d6ccb6"), Color("#524b3f"), false
+	)
+	# Earth-like: 12x12 green-blue circle with darker teal-navy outline
+	_minimap_marker_cache["earth_like"] = _make_circle_marker_tex(
+		12, Color("#2e88b8"), Color("#48c474"), Color("#16444e"), false, "earth"
+	)
+	# Lava: 12x12 red-brown circle with darker maroon-brown outline
+	_minimap_marker_cache["lava"] = _make_circle_marker_tex(
+		12, Color("#7c352a"), Color("#e64a28"), Color("#3a1512"), false, "lava"
+	)
+	# Desert: 12x12 ochre-terracotta circle with darker brown outline
+	_minimap_marker_cache["desert"] = _make_circle_marker_tex(
+		12, Color("#d49246"), Color("#f0bd6c"), Color("#5c3418"), false
+	)
+	# Ice: 12x12 frost-cyan circle with darker slate-blue outline
+	_minimap_marker_cache["ice"] = _make_circle_marker_tex(
+		12, Color("#7ecce8"), Color("#ccf4ff"), Color("#2e5c72"), false
+	)
+	# Gas Giant: 16x16 purple-green circle with darker outline + 3px donut ring
+	_minimap_marker_cache["gas_giant"] = _make_circle_marker_tex(
+		16, Color("#8852b8"), Color("#46b87a"), Color("#341b4a"), true, "gas"
+	)
+	# Generic ringed fallback
+	_minimap_marker_cache["ringed_default"] = _make_circle_marker_tex(
+		14, Color("#8852b8"), Color("#46b87a"), Color("#341b4a"), true, "gas"
+	)
+
+
+func _make_circle_marker_tex(
+	diameter: int,
+	primary: Color,
+	secondary: Color,
+	outline: Color,
+	with_donut_ring: bool,
+	pattern: String = ""
+) -> ImageTexture:
+	# Ringed planets add a 1px gap + 3px wide circular donut around the planet circle
+	var ring_extra := 8 if with_donut_ring else 0
+	var tex_size := diameter + ring_extra
+	var img := Image.create(tex_size, tex_size, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+
+	var c := (float(tex_size) - 1.0) * 0.5
+	var r_outer := float(diameter) * 0.5
+	var r_inner := r_outer - 1.15
+
+	var ring_inner_r := r_outer + 1.0
+	var ring_outer_r := r_outer + 3.8 # ~3px wide donut ring around planet
+
+	for y in range(tex_size):
+		for x in range(tex_size):
+			var dx := float(x) - c
+			var dy := float(y) - c
+			var dist := sqrt(dx * dx + dy * dy)
+
+			if dist <= r_outer:
+				if dist >= r_inner:
+					img.set_pixel(x, y, outline)
+				else:
+					var col := primary
+					match pattern:
+						"earth":
+							# Green landmass patches over blue ocean
+							var land := ((x + y * 2) % 5 == 0) or (dx > -1.2 and dx < 2.2 and dy > -2.5 and dy < 1.5) or (dx < -1.5 and dy > 0.5)
+							if land:
+								col = secondary
+						"lava":
+							# Glowing red-orange fissures across dark red-brown volcanic crust
+							var fissure := (absf(dx + dy * 0.7) < 1.05) or (absf(dx - dy * 1.1 + 1.5) < 0.85)
+							if fissure:
+								col = secondary
+						"gas":
+							# Alternating purple and green atmospheric bands
+							var band := int(floorf(dy + r_outer))
+							if (band % 3) == 1:
+								col = secondary
+						_:
+							# Subtle top-left highlight pixel cluster
+							if dx < 0.0 and dy < 0.0 and dist < r_inner * 0.75:
+								col = secondary
+					img.set_pixel(x, y, col)
+			elif with_donut_ring and dist >= ring_inner_r and dist <= ring_outer_r:
+				# 2-4px wide donut with darker outer/inner edges
+				if dist < ring_inner_r + 0.75 or dist > ring_outer_r - 0.75:
+					img.set_pixel(x, y, outline.lerp(primary, 0.35))
+				else:
+					var mid_col := primary.lerp(secondary, 0.55).lightened(0.18)
+					img.set_pixel(x, y, mid_col)
+
+	return ImageTexture.create_from_image(img)
+
+
+# --------------------------------------------------
+# LAYOUT & STRICT 1:1 INTEGER PIXEL-BUFFER RESOLUTION
 # --------------------------------------------------
 
 func _minimap_layout() -> Dictionary:
 	var vp := get_viewport().get_visible_rect().size
 	var buf: Vector2i = expanded_minimap_size if _minimap_large else compact_size
+	# Strict 1:1 mapping: SubViewport buffer size == TextureRect display size (zero fractional scaling)
 	var rect_sz := Vector2(float(buf.x), float(buf.y))
 	var pos := Vector2(floorf(vp.x - rect_sz.x - 18.0), 18.0)
 	return {"rect": Rect2(pos, rect_sz), "buf": buf}
@@ -338,7 +490,7 @@ func _apply_layout_rect() -> void:
 # --------------------------------------------------
 # INPUT
 #  Minimap:
-#    - TAB       : Expand/collapse minimap resolution (200x200 <-> 400x300)
+#    - TAB       : Expand/collapse minimap size (260x260 <-> 480x360, 1:1 pixels)
 #    - V / Click : Toggle minimap magnification (2X <-> 4X)
 #  Galaxy Map (M):
 #    - Wheel / V : Toggle 2 galaxy magnification levels (WIDE <-> CLOSE)
@@ -551,7 +703,6 @@ func _update_hover(buf_mouse: Vector2) -> void:
 	var world_mouse := _buf_to_world(buf_mouse)
 	_hover_sector_idx = -1
 	for i in range(_sectors.size()):
-		# Fogged sectors cannot be probed or hovered
 		if _sector_vis[i] == VIS_FOG:
 			continue
 		var poly: PackedVector2Array = _sectors[i].get("sector_polygon", _sectors[i]["curved_polygon"])
@@ -590,6 +741,7 @@ func _acquire_holo_slot(slot_idx: int) -> Dictionary:
 		sp.texture = _white_tex
 		sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		sp.centered = false
+		sp.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		sp.material = mat
 		sp.visible = false
 		_holo_layer.add_child(sp)
@@ -608,7 +760,7 @@ func _update_holo_sprites() -> void:
 
 	var w := float(_buf_size.x)
 	var h := float(_buf_size.y)
-	var view_pad := 28.0
+	var view_pad := 36.0
 	var active_entries: Array[Dictionary] = []
 
 	for i in range(_sectors.size()):
@@ -626,30 +778,28 @@ func _update_holo_sprites() -> void:
 		)
 
 		var star_type: String = str(sec["star_type"])
-		var is_core: bool = bool(sec["is_core"])
+		var star_seed_id: int = int(sec["star_seed"])
 
 		if star_in_view:
-			var base_diam: float
-			if _galaxy_zoom_close:
-				base_diam = 50.0 if is_core else (32.0 if star_type == "yellow_star" else 28.0)
-			else:
-				base_diam = 80.0 if is_core else (64.0 if star_type == "yellow_star" else 48.0)
-			if i == _hover_sector_idx:
-				base_diam += 2.0
+			var base_diam: float = float(
+				HOLO_STAR_DIAMETER_CLOSE.get(star_type, 30.0)
+				if _galaxy_zoom_close
+				else HOLO_STAR_DIAMETER_WIDE.get(star_type, 50.0)
+			)
 
 			active_entries.append({
-				"pos": star_buf.floor() + Vector2(0.0, -roundf(base_diam * 0.45)),
+				"pos": star_buf.round() + Vector2(0.0, -roundf(base_diam * 0.45)),
 				"sort_y": star_buf.y,
+				"tie_id": star_seed_id,
 				"type": star_type,
 				"diameter": base_diam,
 				"alpha": 1.0 if vis == VIS_DISCOVERED else 0.52,
-				"seed_phase": float(int(sec["star_seed"]) % 997) * 0.037,
+				"seed_phase": float(absi(star_seed_id) % 997) * 0.037,
 			})
 
-		# In CLOSE magnification, show circling grid-wireframe planets for discovered systems
+		# In CLOSE magnification, show orbiting grid-wireframe planets (+ static moons) for discovered systems
 		if _galaxy_zoom_close and vis == VIS_DISCOVERED and star_type != "jump_gate":
-			# Quick reject if whole sector is off-screen
-			var sys_px_r := UniverseGenerator.SYSTEM_RADIUS * _iso_scale() + 24.0
+			var sys_px_r := UniverseGenerator.SYSTEM_RADIUS * _iso_scale() + 28.0
 			if (
 				star_buf.x < -sys_px_r or star_buf.x > w + sys_px_r
 				or star_buf.y < 14.0 - sys_px_r or star_buf.y > h + sys_px_r
@@ -666,31 +816,30 @@ func _update_holo_sprites() -> void:
 				var b_class: String = str(body["class"])
 				var b_buf := _world_to_buf(body_world_pos[b_idx])
 
-				if b_buf.x < -18.0 or b_buf.x > w + 18.0 or b_buf.y < 12.0 or b_buf.y > h + 18.0:
+				if b_buf.x < -22.0 or b_buf.x > w + 22.0 or b_buf.y < 12.0 or b_buf.y > h + 22.0:
 					continue
 
-				var diam := 13.0
-				if b_class == "moon":
-					diam = 8.0
-				elif b_type == "gas_giant":
-					diam = 17.0
-				elif b_class == "star":
-					diam = 18.0
-				elif b_type == "mercury_like":
-					diam = 11.0
-
+				var diam: float = float(HOLO_BODY_DIAMETER_CLOSE.get(b_type, 14.0))
 				var float_lift := -8.0 if b_class != "moon" else -5.0
+				var b_seed: int = int(body["seed"])
 				active_entries.append({
-					"pos": b_buf.floor() + Vector2(0.0, float_lift),
+					"pos": b_buf.round() + Vector2(0.0, float_lift),
 					"sort_y": b_buf.y,
+					"tie_id": b_seed,
 					"type": b_type,
 					"diameter": diam,
 					"alpha": 0.96,
-					"seed_phase": float(int(body["seed"]) % 997) * 0.051,
+					"seed_phase": float(absi(b_seed) % 997) * 0.051,
 				})
 
-	# Depth-sort front-to-back by isometric Y
-	active_entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["sort_y"]) < float(b["sort_y"]))
+	# Stable depth-sort back-to-front by isometric Y with deterministic tie-breaker
+	active_entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ay: float = float(a["sort_y"])
+		var by: float = float(b["sort_y"])
+		if is_equal_approx(ay, by):
+			return int(a["tie_id"]) < int(b["tie_id"])
+		return ay < by
+	)
 
 	for idx in range(active_entries.size()):
 		var e: Dictionary = active_entries[idx]
@@ -704,11 +853,11 @@ func _update_holo_sprites() -> void:
 		var is_bh: bool = bool(pal["is_bh"])
 
 		var core_diam: float = float(e["diameter"])
-		# Give ringed bodies extra sprite canvas room so their rings never clip the sprite quad
-		var quad_px: float = roundf(core_diam * (1.75 if has_ring else 1.0))
-		quad_px = maxf(quad_px, 8.0)
+		# Force even-integer quad size so half-width is an exact integer (zero half-pixel jitter)
+		var raw_quad: float = core_diam * (1.85 if has_ring else 1.0)
+		var quad_px: float = maxf(float(int(roundf(raw_quad * 0.5)) * 2), 10.0)
 
-		sp.position = (e["pos"] - Vector2(quad_px * 0.5, quad_px * 0.5)).floor()
+		sp.position = (e["pos"] as Vector2) - Vector2(quad_px * 0.5, quad_px * 0.5)
 		sp.scale = Vector2(quad_px, quad_px)
 		sp.z_index = idx
 		sp.visible = true
@@ -722,42 +871,42 @@ func _update_holo_sprites() -> void:
 		mat.set_shader_parameter(&"spin_speed", float(pal["spin"]))
 		mat.set_shader_parameter(&"lat_lines", float(pal["lat"]))
 		mat.set_shader_parameter(&"lon_lines", float(pal["lon"]))
-		mat.set_shader_parameter(&"sphere_radius", 0.24 if has_ring else 0.43)
-		mat.set_shader_parameter(&"line_width", 0.14 if quad_px <= 14.0 else 0.105)
+		mat.set_shader_parameter(&"sphere_radius", 0.23 if has_ring else 0.44)
+		mat.set_shader_parameter(&"line_width", 0.062 if quad_px <= 18.0 else 0.048)
 		mat.set_shader_parameter(&"has_ring", has_ring)
 		mat.set_shader_parameter(&"is_black_hole", is_bh)
-		mat.set_shader_parameter(&"ring_inner", 0.30 if not is_bh else 0.27)
-		mat.set_shader_parameter(&"ring_outer", 0.47)
-		mat.set_shader_parameter(&"ring_tilt_z", 0.18 if not is_bh else 0.24)
+		mat.set_shader_parameter(&"ring_inner", 0.29 if not is_bh else 0.26)
+		mat.set_shader_parameter(&"ring_outer", 0.48)
+		mat.set_shader_parameter(&"ring_tilt_z", 0.16 if not is_bh else 0.24)
 		mat.set_shader_parameter(&"alpha_mult", float(e["alpha"]))
 
 	for idx in range(active_entries.size(), _holo_pool.size()):
 		(_holo_pool[idx]["sprite"] as Sprite2D).visible = false
 
 
-# Computes holographic planet positions circling their system center on concentric rings
+# Computes holographic planet positions circling their system center on concentric rings.
+# Moons do NOT orbit: they remain at a static offset relative to their parent planet/moon.
 func _compute_holo_system_positions(star_world: Vector2, bodies: Array) -> Array[Vector2]:
 	var out: Array[Vector2] = []
 	out.resize(bodies.size())
 	for i in range(bodies.size()):
 		var b: Dictionary = bodies[i]
 		var parent: int = int(b["parent"])
-		if parent < 0:
+		if parent < 0 or parent >= i:
 			out[i] = star_world
 			continue
 
 		var base_r: float = float(b["orbit_radius"]) * holo_orbit_scale
 		var base_ang: float = float(b["orbit_phase"])
-		var speed_factor: float
 		if str(b["class"]) == "moon":
-			speed_factor = 2.6
-			base_r = maxf(base_r * 1.45, 2100.0)
+			# Static non-orbiting moon node
+			var moon_r := clampf(base_r * 0.95, 1800.0, 2600.0)
+			out[i] = out[parent] + Vector2(cos(base_ang), sin(base_ang)) * moon_r
 		else:
 			var norm_r := clampf(base_r / maxf(UniverseGenerator.SYSTEM_RADIUS, 1.0), 0.12, 1.0)
-			speed_factor = 0.55 / sqrt(norm_r)
-
-		var ang := base_ang + _time * holo_planet_orbit_speed * speed_factor
-		out[i] = out[parent] + Vector2(cos(ang), sin(ang)) * base_r
+			var speed_factor := 0.50 / sqrt(norm_r)
+			var ang := base_ang + _time * holo_planet_orbit_speed * speed_factor
+			out[i] = out[parent] + Vector2(cos(ang), sin(ang)) * base_r
 	return out
 
 
@@ -773,7 +922,7 @@ func _on_base_draw() -> void:
 
 
 # --------------------------------------------------
-# 1. MINIMAP (200x200 / 400x300, UNIFORM 2X & 4X SCALE)
+# 1. MINIMAP (STRICT 1:1 PIXELS, PLANET CONSTELLATION + MOON BRANCHES ONLY)
 # --------------------------------------------------
 
 func _draw_pixel_minimap() -> void:
@@ -782,7 +931,7 @@ func _draw_pixel_minimap() -> void:
 	var footer_h := 11
 	var footer_y := h - footer_h
 	var radar_rect := Rect2(1.0, 1.0, float(w - 2), float(footer_y - 1))
-	var clip_rect := Rect2(2.0, 2.0, float(w - 5), float(footer_y - 4))
+	var clip_rect := Rect2(2.0, 2.0, float(w - 4), float(footer_y - 3))
 	var center := Vector2(
 		floorf(radar_rect.position.x + radar_rect.size.x * 0.5),
 		floorf(radar_rect.position.y + radar_rect.size.y * 0.5)
@@ -803,7 +952,8 @@ func _draw_pixel_minimap() -> void:
 		var radar_range: float = range_4x if _mag_is_4x else range_2x
 		var px_per_unit: float = minf(radar_rect.size.x, radar_rect.size.y) / maxf(radar_range, 1.0)
 		var ship_pos := ship_ref.global_position
-		var show_moons: bool = not _mag_is_4x
+		# Moons are part of the constellation and always shown as smaller branch nodes
+		var show_moons: bool = true
 
 		var radar_data: Dictionary
 		if world_ref.has_method(&"get_radar_data"):
@@ -814,48 +964,66 @@ func _draw_pixel_minimap() -> void:
 				"constellation_lines": [],
 			}
 
+		# 1. Dotted constellation lines (planet spine + moon branches)
 		var lines: Array = radar_data.get("constellation_lines", [])
 		for seg in lines:
-			var p0: Vector2 = (center + (seg["a"] - ship_pos) * px_per_unit).floor()
-			var p1: Vector2 = (center + (seg["b"] - ship_pos) * px_per_unit).floor()
-			_draw_pixel_dashed_line_clipped(_base_canvas, p0, p1, clip_rect, COL_CONSTELLATION, 3, 2)
+			var p0: Vector2 = (center + (seg["a"] - ship_pos) * px_per_unit).round()
+			var p1: Vector2 = (center + (seg["b"] - ship_pos) * px_per_unit).round()
+			var is_moon_branch: bool = bool(seg.get("is_moon_branch", false))
+			var line_col := COL_CONSTELLATION_MOON if is_moon_branch else COL_CONSTELLATION
+			_draw_pixel_dashed_line_clipped(_base_canvas, p0, p1, clip_rect, line_col, 2 if is_moon_branch else 3, 2)
 
-		var blip_bounds := Rect2(4.0, 4.0, float(w - 8), float(footer_y - 8))
+		# 2. Contacts (asteroid clusters -> moons -> planets -> gates; never stars or black holes)
 		var contacts: Array = radar_data.get("contacts", [])
+		var planet_contacts: Array = []
+		var moon_contacts: Array = []
+
 		for c in contacts:
-			var bp: Vector2 = (center + (c["pos"] - ship_pos) * px_per_unit).floor()
-			if not blip_bounds.has_point(bp):
-				continue
-			var col: Color = c["color"]
 			var kind: String = str(c.get("kind", "planet"))
-			match kind:
-				"star":
-					_draw_pixel_plus(_base_canvas, bp, 2, col)
-					_base_canvas.draw_rect(Rect2(bp.x, bp.y, 1, 1), Color.WHITE, true)
-				"gate":
-					_draw_pixel_diamond(_base_canvas, bp, 2, col)
-				"planet":
-					_base_canvas.draw_rect(Rect2(bp.x - 1, bp.y - 1, 3, 3), col, true)
-				"moon":
-					_base_canvas.draw_rect(Rect2(bp.x, bp.y, 1, 1), col, true)
-				"asteroid_cluster":
+			if kind == "star":
+				continue
+			elif kind == "planet":
+				planet_contacts.append(c)
+			elif kind == "moon":
+				moon_contacts.append(c)
+			else:
+				var bp: Vector2 = (center + (c["pos"] - ship_pos) * px_per_unit).round()
+				if not clip_rect.grow(-2.0).has_point(bp):
+					continue
+				var col: Color = c["color"]
+				if kind == "gate":
+					_draw_pixel_diamond(_base_canvas, bp, 3, col)
+				elif kind == "asteroid_cluster":
 					_base_canvas.draw_rect(Rect2(bp.x, bp.y - 2, 1, 1), col, true)
 					_base_canvas.draw_rect(Rect2(bp.x - 2, bp.y + 1, 1, 1), col, true)
 					_base_canvas.draw_rect(Rect2(bp.x + 2, bp.y + 1, 1, 1), col, true)
-				_:
-					_base_canvas.draw_rect(Rect2(bp.x - 1, bp.y - 1, 2, 2), col, true)
+
+		# Draw moons (8x8 gray circle markers) clipped 1:1 to radar interior
+		for c in moon_contacts:
+			var bp: Vector2 = (center + (c["pos"] - ship_pos) * px_per_unit).round()
+			var tex: Texture2D = _minimap_marker_cache["moon"]
+			_draw_centered_texture_clipped(_base_canvas, tex, bp, clip_rect)
+
+		# Draw planets (10x10..16x16 circle markers + ringed donut) clipped 1:1 to radar interior
+		for c in planet_contacts:
+			var bp: Vector2 = (center + (c["pos"] - ship_pos) * px_per_unit).round()
+			var b_type: String = str(c.get("type", "mercury_like"))
+			var has_ring: bool = bool(c.get("has_ring", b_type == "gas_giant"))
+			var tex: Texture2D = _get_minimap_planet_texture(b_type, has_ring)
+			_draw_centered_texture_clipped(_base_canvas, tex, bp, clip_rect)
 
 		# Also draw any handcrafted (non-streamed) clusters placed manually in setpiece scenes
 		for cluster in get_tree().get_nodes_in_group("manual_minimap_clusters"):
 			if not (cluster is Node2D):
 				continue
-			var cp: Vector2 = (center + (cluster.global_position - ship_pos) * px_per_unit).floor()
-			if not blip_bounds.has_point(cp):
+			var cp: Vector2 = (center + (cluster.global_position - ship_pos) * px_per_unit).round()
+			if not clip_rect.grow(-2.0).has_point(cp):
 				continue
 			_base_canvas.draw_rect(Rect2(cp.x, cp.y - 2, 1, 1), COL_TEXT_AMBER, true)
 			_base_canvas.draw_rect(Rect2(cp.x - 2, cp.y + 1, 1, 1), COL_TEXT_AMBER, true)
 			_base_canvas.draw_rect(Rect2(cp.x + 2, cp.y + 1, 1, 1), COL_TEXT_AMBER, true)
 
+		# 3. Player ship arrow
 		var fwd := Vector2.UP.rotated(ship_ref.rotation)
 		var side := Vector2.RIGHT.rotated(ship_ref.rotation)
 		var tip := (center + fwd * 4.0).round()
@@ -876,13 +1044,33 @@ func _draw_pixel_minimap() -> void:
 	_draw_pixel_text(_base_canvas, Vector2(5, text_y), mag_label, COL_TEXT_CYAN)
 
 	if _minimap_large:
-		var res_label := "400X300"
+		var res_label := "%dX%d" % [expanded_minimap_size.x, expanded_minimap_size.y]
 		var res_w := _measure_pixel_text(res_label)
 		_draw_pixel_text(_base_canvas, Vector2(floorf((float(w) - res_w) * 0.5), text_y), res_label, COL_TEXT_DIM)
 
 	var right_label := "[TAB] [M]"
 	var right_w := _measure_pixel_text(right_label)
 	_draw_pixel_text(_base_canvas, Vector2(float(w) - right_w - 5.0, text_y), right_label, COL_FRAME_MINT)
+
+
+func _get_minimap_planet_texture(body_type: String, has_ring: bool) -> Texture2D:
+	if _minimap_marker_cache.has(body_type):
+		return _minimap_marker_cache[body_type]
+	if has_ring:
+		return _minimap_marker_cache["ringed_default"]
+	return _minimap_marker_cache["mercury_like"]
+
+
+func _draw_centered_texture_clipped(canvas: CanvasItem, tex: Texture2D, center_pt: Vector2, clip_rect: Rect2) -> void:
+	if tex == null:
+		return
+	var sz := tex.get_size()
+	var dst := Rect2((center_pt - sz * 0.5).floor(), sz)
+	var inter := dst.intersection(clip_rect)
+	if inter.size.x <= 0.0 or inter.size.y <= 0.0:
+		return
+	var src := Rect2(inter.position - dst.position, inter.size)
+	canvas.draw_texture_rect_region(tex, inter, src)
 
 
 # --------------------------------------------------
@@ -918,7 +1106,6 @@ func _draw_isometric_galaxy_base() -> void:
 		if vis == VIS_FOG:
 			_base_canvas.draw_colored_polygon(buf_poly, COL_FOG_FILL)
 			_draw_pixel_polygon_outline_clipped(_base_canvas, buf_poly, map_clip, COL_FOG_LINE)
-			# Tactical diagonal scan-hatch marks inside fog-of-war cells
 			var c_buf := _world_to_buf(sec["centroid"]).floor()
 			if map_clip.grow(-8.0).has_point(c_buf):
 				_draw_bresenham_line(_base_canvas, c_buf + Vector2(-4, -2), c_buf + Vector2(4, 2), COL_FOG_HATCH)
@@ -980,11 +1167,9 @@ func _draw_isometric_galaxy_base() -> void:
 			continue
 
 		if vis == VIS_NEIGHBOR:
-			# Single dim sensor ping ring around neighboring uncharted system
 			_draw_iso_world_circle(_base_canvas, star_world, 8500.0, 28, map_clip, Color("#5e3624"), true)
 			continue
 
-		# Discovered system: iconic glowing concentric orange/amber rings around system core
 		if not _galaxy_zoom_close:
 			_draw_iso_world_circle(_base_canvas, star_world, 10500.0, 32, map_clip, COL_ORBIT_RING, false)
 			_draw_iso_world_circle(_base_canvas, star_world, 19500.0, 40, map_clip, COL_ORBIT_RING_OUTER, true)
@@ -999,24 +1184,25 @@ func _draw_isometric_galaxy_base() -> void:
 				56, map_clip, COL_ORBIT_RING_OUTER, true
 			)
 
-			# Individual planet concentric orbital tracks + vertical holographic drop stalks
+			# Individual planet concentric orbital tracks + static moon branch links + drop stalks
 			for b_idx in range(1, bodies.size()):
 				var body: Dictionary = bodies[b_idx]
 				var b_class: String = str(body["class"])
 				var orbit_r: float = float(body["orbit_radius"]) * holo_orbit_scale
+				var b_buf := _world_to_buf(body_world_pos[b_idx]).round()
 
 				if b_class != "moon":
 					_draw_iso_world_circle(_base_canvas, star_world, orbit_r, 48, map_clip, COL_ORBIT_RING, false)
 				else:
+					# Non-orbiting moon: draw a subtle dotted branch line from its parent instead of an orbit ring
 					var p_idx: int = int(body["parent"])
 					if p_idx >= 0 and p_idx < body_world_pos.size():
-						var moon_r := maxf(orbit_r * 1.45, 2100.0)
-						_draw_iso_world_circle(_base_canvas, body_world_pos[p_idx], moon_r, 20, map_clip, Color("#3a4e5c"), true)
+						var p_buf := _world_to_buf(body_world_pos[p_idx]).round()
+						_draw_pixel_dashed_line_clipped(_base_canvas, p_buf, b_buf, map_clip, Color("#4a6272"), 2, 2)
 
-				# Tiny glowing vertical stalk anchoring floating planet down onto its ring
-				var b_buf := _world_to_buf(body_world_pos[b_idx]).floor()
+				# Tiny glowing vertical stalk anchoring floating body down onto the floor plane
 				if map_clip.has_point(b_buf):
-					var stalk_h := 8 if b_class != "moon" else 5 
+					var stalk_h := 8 if b_class != "moon" else 5
 					_base_canvas.draw_rect(Rect2(b_buf.x, b_buf.y - stalk_h, 1, stalk_h + 1), Color(COL_TEXT_AMBER, 0.55), true)
 
 	# 5. Hovered Sector Glowing Animated Isometric Outline
@@ -1073,7 +1259,7 @@ func _on_hud_draw() -> void:
 	var map_clip := Rect2(2.0, float(header_h + 2), float(w - 5), float(h - header_h - 4))
 	var active_seed := _get_active_seed()
 
-	# 1. Vertical Holographic Pin Flags (matches floating segmented flags in reference)
+	# 1. Vertical Holographic Pin Flags
 	for i in range(_sectors.size()):
 		var vis: int = _sector_vis[i]
 		if vis == VIS_FOG:
@@ -1086,7 +1272,7 @@ func _on_hud_draw() -> void:
 		if not (is_active or is_hovered or (is_special and vis == VIS_DISCOVERED)):
 			continue
 
-		var sp := _world_to_buf(sec["world_pos"]).floor()
+		var sp := _world_to_buf(sec["world_pos"]).round()
 		if not map_clip.grow(-6.0).has_point(sp):
 			continue
 
@@ -1098,8 +1284,8 @@ func _on_hud_draw() -> void:
 	if _hover_sector_idx >= 0 and _hover_sector_idx < _sectors.size() and ship_ref != null:
 		var target_sec: Dictionary = _sectors[_hover_sector_idx]
 		var vis: int = _sector_vis[_hover_sector_idx]
-		var tp := _world_to_buf(target_sec["world_pos"]).floor()
-		var sp := _world_to_buf(ship_ref.global_position).floor()
+		var tp := _world_to_buf(target_sec["world_pos"]).round()
+		var sp := _world_to_buf(ship_ref.global_position).round()
 
 		if map_clip.has_point(tp):
 			var reticle_r := (12 if _galaxy_zoom_close else 8) + int(roundf(sin(_time * 5.0)))
@@ -1116,7 +1302,7 @@ func _on_hud_draw() -> void:
 
 	# 3. Player Ship Marker
 	if ship_ref != null:
-		var p := _world_to_buf(ship_ref.global_position).floor()
+		var p := _world_to_buf(ship_ref.global_position).round()
 		if map_clip.has_point(p):
 			_draw_pixel_diamond(_hud_canvas, p, 3, COL_ACTIVE_LINE)
 			_hud_canvas.draw_rect(Rect2(p.x, p.y, 1, 1), Color.WHITE, true)
@@ -1128,7 +1314,6 @@ func _on_hud_draw() -> void:
 	_hud_canvas.draw_rect(Rect2(1, header_h, w - 2, 1), COL_FRAME_DIM, true)
 	_draw_pixel_rect_outline(_hud_canvas, Rect2(0, 0, w, h), COL_FRAME_DIM)
 	_draw_pixel_corner_brackets(_hud_canvas, Rect2(0, 0, w, h), 10, COL_FRAME)
-	# Inner secondary circuit corner ticks
 	_draw_pixel_corner_brackets(_hud_canvas, Rect2(2, 2, w - 4, h - 4), 4, Color(COL_TEXT_AMBER, 0.7))
 
 	var mode_tag := "CLOSE // SYSTEM" if _galaxy_zoom_close else "WIDE // SECTOR"
@@ -1169,10 +1354,8 @@ func _draw_holo_flag_pin(
 	if base_y <= top_y:
 		return
 
-	# Vertical glowing pole
 	canvas.draw_rect(Rect2(x, top_y, 1.0, base_y - top_y), col, true)
 
-	# Translucent rectangular holo-flag with 4 segmented signal pips (just like reference image)
 	var short_lbl := label.to_upper()
 	if short_lbl.length() > 10:
 		short_lbl = short_lbl.substr(0, 10)
@@ -1188,7 +1371,6 @@ func _draw_holo_flag_pin(
 	_draw_pixel_rect_outline(canvas, flag_rect, col)
 	_draw_pixel_text(canvas, Vector2(fx + 3.0, fy + 2.0), short_lbl, COL_TEXT_MAIN if is_discovered else COL_TEXT_AMBER)
 
-	# Tiny 4-block segmented telemetry bar along bottom of flag
 	var bar_y := fy + 8.0
 	var lit_bars := 4 if is_discovered else 2
 	for b in range(4):

@@ -1,12 +1,12 @@
 extends Node2D
-## Drop-in Planet Shader Test Grid (Includes All Base Shaders + Variations)
+## Drop-in Planet & Stellar Shader Test Grid (All Planets + Stars + Black Hole)
 ## Attach to a Node2D in a new scene (e.g. res://scenes/test/PlanetShaderTestGrid.tscn).
 ##
 ## Controls while running:
-##   WASD / Mouse  : Fly PlayerShip & inspect planets up close
-##   Q / E         : Rotate global star light direction around all planets
+##   WASD / Mouse  : Fly PlayerShip & inspect shaders up close
+##   Q / E         : Rotate global star light direction around all shaded bodies
 ##   R             : Randomize seeds & tilts across the grid
-##   C             : Toggle optional Clouds layer
+##   C             : Toggle optional Clouds / FX layers
 
 @export_dir var shaders_dir: String = "res://shaders/planet_v2"
 @export var player_ship_scene: PackedScene = preload("res://scenes/ships/PlayerShip.tscn")
@@ -14,11 +14,12 @@ extends Node2D
 
 @export_group("Grid Layout")
 @export var columns: int = 5
-@export var column_spacing: float = 950.0
-@export var row_spacing: float = 950.0
+@export var column_spacing: float = 1120.0
+@export var row_spacing: float = 1120.0
 @export var default_planet_diameter: float = 650.0
 @export var gas_giant_diameter: float = 820.0
 @export var mercury_diameter: float = 480.0
+@export var star_diameter: float = 1020.0
 
 @export_group("Shader Defaults")
 @export_range(32.0, 512.0, 2.0) var default_pixels: float = 240.0
@@ -27,20 +28,26 @@ extends Node2D
 @export var light_distance: float = 0.35
 
 const PLANET_DEFS: Array[Dictionary] = [
-	{"name": "Mercury-Like",          "shader": "planet_mercury.gdshader",          "size_key": "mercury", "clouds": "",                            "preset": -1},
-	{"name": "Lava (Fissures)",       "shader": "planet_lava.gdshader",             "size_key": "default", "clouds": "",                            "preset": -1},
-	{"name": "Lava (Smooth Veins)",   "shader": "planet_lava_veins.gdshader",       "size_key": "default", "clouds": "",                            "preset": -1},
-	{"name": "Desert",                "shader": "planet_desert.gdshader",           "size_key": "default", "clouds": "",                            "preset": -1},
-	{"name": "Earth (Puffy Clouds)",  "shader": "planet_earth.gdshader",            "size_key": "default", "clouds": "planet_clouds.gdshader",      "preset": -1},
-	{"name": "Earth (Wispy Clouds)",  "shader": "planet_earth.gdshader",            "size_key": "default", "clouds": "planet_clouds_wispy.gdshader","preset": -1},
-	{"name": "Ice (Rounded Cracks)",  "shader": "planet_ice.gdshader",              "size_key": "default", "clouds": "planet_clouds_wispy.gdshader","preset": -1},
-	{"name": "Ice (Icy Wind)",        "shader": "planet_ice_wind.gdshader",         "size_key": "default", "clouds": "",                            "preset": -1},
-	{"name": "Gas Giant (Pink-Purp)", "shader": "planet_gas_giant.gdshader",        "size_key": "gas",     "clouds": "",                            "preset": 0},
-	{"name": "Gas Giant (Vortex)",    "shader": "planet_gas_giant_vortex.gdshader", "size_key": "gas",     "clouds": "",                            "preset": 0},
+	{"name": "Mercury-Like",          "shader": "planet_mercury.gdshader",          "size_key": "mercury", "clouds": "",                                   "preset": -1, "sync_overlay": false, "overlay_z": 2},
+	{"name": "Lava (Fissures)",       "shader": "planet_lava.gdshader",             "size_key": "default", "clouds": "",                                   "preset": -1, "sync_overlay": false, "overlay_z": 2},
+	{"name": "Lava (Smooth Veins)",   "shader": "planet_lava_veins.gdshader",       "size_key": "default", "clouds": "",                                   "preset": -1, "sync_overlay": false, "overlay_z": 2},
+	{"name": "Desert",                "shader": "planet_desert.gdshader",           "size_key": "default", "clouds": "",                                   "preset": -1, "sync_overlay": false, "overlay_z": 2},
+	{"name": "Earth (Puffy Clouds)",  "shader": "planet_earth.gdshader",            "size_key": "default", "clouds": "planet_clouds.gdshader",             "preset": -1, "sync_overlay": false, "overlay_z": 2},
+	{"name": "Earth (Wispy Clouds)",  "shader": "planet_earth.gdshader",            "size_key": "default", "clouds": "planet_clouds_wispy.gdshader",       "preset": -1, "sync_overlay": false, "overlay_z": 2},
+	{"name": "Ice (Rounded Cracks)",  "shader": "planet_ice.gdshader",              "size_key": "default", "clouds": "planet_clouds_wispy.gdshader",       "preset": -1, "sync_overlay": false, "overlay_z": 2},
+	{"name": "Ice (Icy Wind)",        "shader": "planet_ice_wind.gdshader",         "size_key": "default", "clouds": "",                                   "preset": -1, "sync_overlay": false, "overlay_z": 2},
+	{"name": "Gas Giant (Pink-Purp)", "shader": "planet_gas_giant.gdshader",        "size_key": "gas",     "clouds": "",                                   "preset": 0,  "sync_overlay": false, "overlay_z": 2},
+	{"name": "Gas Giant (Vortex)",    "shader": "planet_gas_giant_vortex.gdshader", "size_key": "gas",     "clouds": "",                                   "preset": 0,  "sync_overlay": false, "overlay_z": 2},
+	{"name": "Red Dwarf",             "shader": "star_red_dwarf.gdshader",          "size_key": "star",    "clouds": "star_red_dwarf_corona.gdshader",     "preset": -1, "sync_overlay": true,  "overlay_z": 2},
+	{"name": "Brown Dwarf",           "shader": "star_brown_dwarf.gdshader",        "size_key": "star",    "clouds": "",                                   "preset": -1, "sync_overlay": false, "overlay_z": 2},
+	{"name": "Neutron (Pulsar)",      "shader": "star_neutron_pulsar.gdshader",     "size_key": "star",    "clouds": "star_neutron_pulsar_fx.gdshader",    "preset": -1, "sync_overlay": true,  "overlay_z": -1},
+	{"name": "Neutron (Magnetar)",    "shader": "star_neutron_magnetar.gdshader",   "size_key": "star",    "clouds": "star_neutron_magnetar_fx.gdshader",  "preset": -1, "sync_overlay": true,  "overlay_z": 2},
+	{"name": "Black Hole",            "shader": "star_black_hole.gdshader",         "size_key": "star",    "clouds": "",                                   "preset": -1, "sync_overlay": false, "overlay_z": 2},
 ]
 
 var _white_tex: ImageTexture
 var _all_mats: Array[ShaderMaterial] = []
+var _body_pairs: Array[Dictionary] = []
 var _cloud_sprites: Array[Sprite2D] = []
 var _grid_root: Node2D
 var _rng := RandomNumberGenerator.new()
@@ -100,7 +107,7 @@ func _setup_player_ship() -> void:
 		var rows := ceili(float(PLANET_DEFS.size()) / float(cols))
 		var grid_w := float(cols - 1) * column_spacing
 		var grid_h := float(maxi(rows - 1, 0)) * row_spacing
-		ship.position = Vector2(grid_w * 0.5, grid_h + 640.0)
+		ship.position = Vector2(grid_w * 0.5, grid_h + 740.0)
 		ship.z_index = 10
 
 		var bg := get_node_or_null("SpaceBackground")
@@ -113,6 +120,7 @@ func _build_grid() -> void:
 	if _grid_root != null:
 		_grid_root.queue_free()
 	_all_mats.clear()
+	_body_pairs.clear()
 	_cloud_sprites.clear()
 
 	_grid_root = Node2D.new()
@@ -130,10 +138,14 @@ func _build_grid() -> void:
 		var shader: Shader = load(shader_path)
 
 		var diameter := default_planet_diameter
+		var px_res := default_pixels
 		if def["size_key"] == "gas":
 			diameter = gas_giant_diameter
 		elif def["size_key"] == "mercury":
 			diameter = mercury_diameter
+		elif def["size_key"] == "star":
+			diameter = star_diameter
+			px_res = minf(default_pixels * 1.25, 512.0)
 
 		var col := idx % cols
 		var row := idx / cols
@@ -148,7 +160,7 @@ func _build_grid() -> void:
 
 		var body_mat := ShaderMaterial.new()
 		body_mat.shader = shader
-		body_mat.set_shader_parameter("pixels", default_pixels)
+		body_mat.set_shader_parameter("pixels", px_res)
 		body_mat.set_shader_parameter("outline_width_px", outline_width_px)
 		body_mat.set_shader_parameter("seed", seed_val)
 		body_mat.set_shader_parameter("rotation", rot_val)
@@ -162,35 +174,42 @@ func _build_grid() -> void:
 		body_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		body_sprite.scale = Vector2.ONE * diameter
 		body_sprite.material = body_mat
+		body_sprite.z_index = 0
 		holder.add_child(body_sprite)
 
+		var overlay_mat: ShaderMaterial = null
 		var cloud_file: String = str(def["clouds"])
+		var sync_overlay: bool = bool(def.get("sync_overlay", false))
+		var overlay_z: int = int(def.get("overlay_z", 2))
 		if cloud_file != "":
 			var cloud_path := shaders_dir.path_join(cloud_file)
 			if ResourceLoader.exists(cloud_path):
-				var cloud_mat := ShaderMaterial.new()
-				cloud_mat.shader = load(cloud_path)
-				cloud_mat.set_shader_parameter("pixels", default_pixels)
-				cloud_mat.set_shader_parameter("outline_width_px", outline_width_px)
-				cloud_mat.set_shader_parameter("seed", seed_val + 11.7)
-				cloud_mat.set_shader_parameter("rotation", rot_val)
-				_all_mats.append(cloud_mat)
+				overlay_mat = ShaderMaterial.new()
+				overlay_mat.shader = load(cloud_path)
+				overlay_mat.set_shader_parameter("pixels", px_res)
+				overlay_mat.set_shader_parameter("outline_width_px", outline_width_px)
+				overlay_mat.set_shader_parameter("seed", seed_val if sync_overlay else seed_val + 11.7)
+				overlay_mat.set_shader_parameter("rotation", rot_val)
+				_all_mats.append(overlay_mat)
 
 				var cloud_sprite := Sprite2D.new()
-				cloud_sprite.name = "Clouds"
+				cloud_sprite.name = "FXLayer" if sync_overlay else "Clouds"
 				cloud_sprite.texture = _white_tex
 				cloud_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 				cloud_sprite.scale = Vector2.ONE * diameter
-				cloud_sprite.material = cloud_mat
-				cloud_sprite.z_index = 1
+				cloud_sprite.material = overlay_mat
+				cloud_sprite.z_index = overlay_z
 				holder.add_child(cloud_sprite)
 				_cloud_sprites.append(cloud_sprite)
+
+		_body_pairs.append({"body": body_mat, "overlay": overlay_mat, "sync": sync_overlay})
 
 		var lbl := Label.new()
 		lbl.text = "%s" % [def["name"]]
 		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		lbl.position = Vector2(-140.0, diameter * 0.5 + 16.0)
 		lbl.size = Vector2(280.0, 28.0)
+		lbl.z_index = 3
 		holder.add_child(lbl)
 
 
@@ -202,6 +221,13 @@ func _update_all_lights() -> void:
 
 
 func _randomize_seeds() -> void:
-	for mat in _all_mats:
-		mat.set_shader_parameter("seed", _rng.randf_range(1.5, 95.0))
-		mat.set_shader_parameter("rotation", _rng.randf_range(0.0, TAU))
+	for pair in _body_pairs:
+		var s := _rng.randf_range(1.5, 95.0)
+		var r := _rng.randf_range(0.0, TAU)
+		var body_mat: ShaderMaterial = pair["body"]
+		body_mat.set_shader_parameter("seed", s)
+		body_mat.set_shader_parameter("rotation", r)
+		var overlay_mat: ShaderMaterial = pair["overlay"]
+		if overlay_mat != null:
+			overlay_mat.set_shader_parameter("seed", s if bool(pair["sync"]) else s + 11.7)
+			overlay_mat.set_shader_parameter("rotation", r)
