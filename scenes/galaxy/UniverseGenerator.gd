@@ -4,13 +4,13 @@ extends Node
 #  WORLD SCALE  -  the single source of truth. Everything is in WORLD UNITS.
 # =====================================================================
 # Default world units per BODY_SIZE step. A size-2 planet is 2 * 600 = 1200 units wide.
-const BODY_UNIT: float = 600.0
+const BODY_UNIT: float = 200.0
 
 # Furthest anything inside one star system may be from its star.
-const SYSTEM_RADIUS: float = 45000.0
+const SYSTEM_RADIUS: float = 30000.0
 
 # Minimum distance between neighboring sector centers (> 2.25 * SYSTEM_RADIUS -> zero system overlap).
-const SECTOR_MIN_SEP: float = 100000.0
+const SECTOR_MIN_SEP: float = 50000.0
 
 enum GalaxyStructure {
 	AUTO,

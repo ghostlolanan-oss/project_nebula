@@ -26,7 +26,7 @@ uniform vec4 silver_highlight : source_color = vec4(0.769, 0.820, 0.878, 1.0); /
 
 group_uniforms Tether_Target_Highlight;
 uniform bool is_targeted = false;
-uniform vec4 target_highlight_color : source_color = vec4(0.224, 1.0, 0.478, 1.0); // #39FF7A
+uniform vec4 target_highlight_color : source_color = vec4(1.0, 1.0, 1.0, 1.0); 
 
 // Driven per-chunk by resource_chunk.gd
 uniform float seed = 1.0;

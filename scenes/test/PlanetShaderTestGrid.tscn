@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://bpiu2lvki6cvt"]
+
+[ext_resource type="Script" uid="uid://bjecu4w7dhqjw" path="res://scenes/test/PlanetShaderTestGrid.gd" id="1_qk4c4"]
+
+[node name="PlanetShaderTestGrid" type="Node2D" unique_id=1077840235]
+script = ExtResource("1_qk4c4")

@@ -61,10 +61,7 @@ func _draw() -> void:
 	var pulse := roundf(sin(_pulse_time * 7.0) * 1.5)
 	var half := roundf(chunk_radius + 7.0 + pulse)
 	var arm := 5.0
-	var is_blue := _is_circular_blue()
-	var col := Color(0.49, 0.88, 1.0, 0.95) if is_blue else Color(0.77, 0.82, 0.88, 0.95)
-	if is_tethered:
-		col = Color(0.45, 1.0, 0.65, 0.95)
+	var col := Color(1.0, 1.0, 1.0, 0.95) # or Color.WHITE for full opacity
 
 	var signs: Array[float] = [-1.0, 1.0]
 	for sx in signs:

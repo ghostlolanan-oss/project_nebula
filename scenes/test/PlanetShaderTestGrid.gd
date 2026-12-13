@@ -1,0 +1,207 @@
+extends Node2D
+## Drop-in Planet Shader Test Grid (Includes All Base Shaders + Variations)
+## Attach to a Node2D in a new scene (e.g. res://scenes/test/PlanetShaderTestGrid.tscn).
+##
+## Controls while running:
+##   WASD / Mouse  : Fly PlayerShip & inspect planets up close
+##   Q / E         : Rotate global star light direction around all planets
+##   R             : Randomize seeds & tilts across the grid
+##   C             : Toggle optional Clouds layer
+
+@export_dir var shaders_dir: String = "res://shaders/planet_v2"
+@export var player_ship_scene: PackedScene = preload("res://scenes/ships/PlayerShip.tscn")
+@export var background_scene: PackedScene = preload("res://scenes/main/space_background.tscn")
+
+@export_group("Grid Layout")
+@export var columns: int = 5
+@export var column_spacing: float = 950.0
+@export var row_spacing: float = 950.0
+@export var default_planet_diameter: float = 650.0
+@export var gas_giant_diameter: float = 820.0
+@export var mercury_diameter: float = 480.0
+
+@export_group("Shader Defaults")
+@export_range(32.0, 512.0, 2.0) var default_pixels: float = 240.0
+@export_range(1.0, 12.0, 0.5) var outline_width_px: float = 3.0
+@export_range(0.0, 360.0, 1.0) var light_angle_deg: float = 225.0
+@export var light_distance: float = 0.35
+
+const PLANET_DEFS: Array[Dictionary] = [
+	{"name": "Mercury-Like",          "shader": "planet_mercury.gdshader",          "size_key": "mercury", "clouds": "",                            "preset": -1},
+	{"name": "Lava (Fissures)",       "shader": "planet_lava.gdshader",             "size_key": "default", "clouds": "",                            "preset": -1},
+	{"name": "Lava (Smooth Veins)",   "shader": "planet_lava_veins.gdshader",       "size_key": "default", "clouds": "",                            "preset": -1},
+	{"name": "Desert",                "shader": "planet_desert.gdshader",           "size_key": "default", "clouds": "",                            "preset": -1},
+	{"name": "Earth (Puffy Clouds)",  "shader": "planet_earth.gdshader",            "size_key": "default", "clouds": "planet_clouds.gdshader",      "preset": -1},
+	{"name": "Earth (Wispy Clouds)",  "shader": "planet_earth.gdshader",            "size_key": "default", "clouds": "planet_clouds_wispy.gdshader","preset": -1},
+	{"name": "Ice (Rounded Cracks)",  "shader": "planet_ice.gdshader",              "size_key": "default", "clouds": "planet_clouds_wispy.gdshader","preset": -1},
+	{"name": "Ice (Icy Wind)",        "shader": "planet_ice_wind.gdshader",         "size_key": "default", "clouds": "",                            "preset": -1},
+	{"name": "Gas Giant (Pink-Purp)", "shader": "planet_gas_giant.gdshader",        "size_key": "gas",     "clouds": "",                            "preset": 0},
+	{"name": "Gas Giant (Vortex)",    "shader": "planet_gas_giant_vortex.gdshader", "size_key": "gas",     "clouds": "",                            "preset": 0},
+]
+
+var _white_tex: ImageTexture
+var _all_mats: Array[ShaderMaterial] = []
+var _cloud_sprites: Array[Sprite2D] = []
+var _grid_root: Node2D
+var _rng := RandomNumberGenerator.new()
+
+
+func _ready() -> void:
+	_rng.seed = 42
+	_create_white_texture()
+	_setup_background()
+	_build_grid()
+	_setup_player_ship()
+	_update_all_lights()
+
+
+func _process(delta: float) -> void:
+	var light_delta := 0.0
+	if Input.is_key_pressed(KEY_Q):
+		light_delta -= 65.0 * delta
+	if Input.is_key_pressed(KEY_E):
+		light_delta += 65.0 * delta
+	if not is_zero_approx(light_delta):
+		light_angle_deg = fposmod(light_angle_deg + light_delta, 360.0)
+		_update_all_lights()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_R:
+			_randomize_seeds()
+		elif event.keycode == KEY_C:
+			for sp in _cloud_sprites:
+				sp.visible = not sp.visible
+
+
+func _create_white_texture() -> void:
+	var img := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	img.fill(Color.WHITE)
+	_white_tex = ImageTexture.create_from_image(img)
+
+
+func _setup_background() -> void:
+	if get_node_or_null("SpaceBackground") != null or background_scene == null:
+		return
+	var bg := background_scene.instantiate()
+	bg.name = "SpaceBackground"
+	add_child(bg)
+
+
+func _setup_player_ship() -> void:
+	var ship := get_node_or_null("PlayerShip") as Node2D
+	if ship == null and player_ship_scene != null:
+		ship = player_ship_scene.instantiate() as Node2D
+		ship.name = "PlayerShip"
+		add_child(ship)
+	if ship != null:
+		var cols := maxi(columns, 1)
+		var rows := ceili(float(PLANET_DEFS.size()) / float(cols))
+		var grid_w := float(cols - 1) * column_spacing
+		var grid_h := float(maxi(rows - 1, 0)) * row_spacing
+		ship.position = Vector2(grid_w * 0.5, grid_h + 640.0)
+		ship.z_index = 10
+
+		var bg := get_node_or_null("SpaceBackground")
+		var cam := ship.get_node_or_null("Camera2D") as Camera2D
+		if bg != null and cam != null and bg.has_method(&"set_target_camera"):
+			bg.set_target_camera(cam)
+
+
+func _build_grid() -> void:
+	if _grid_root != null:
+		_grid_root.queue_free()
+	_all_mats.clear()
+	_cloud_sprites.clear()
+
+	_grid_root = Node2D.new()
+	_grid_root.name = "PlanetGrid"
+	add_child(_grid_root)
+
+	var cols := maxi(columns, 1)
+
+	for idx in range(PLANET_DEFS.size()):
+		var def: Dictionary = PLANET_DEFS[idx]
+		var shader_path := shaders_dir.path_join(str(def["shader"]))
+		if not ResourceLoader.exists(shader_path):
+			push_warning("PlanetShaderTestGrid: missing shader at " + shader_path)
+			continue
+		var shader: Shader = load(shader_path)
+
+		var diameter := default_planet_diameter
+		if def["size_key"] == "gas":
+			diameter = gas_giant_diameter
+		elif def["size_key"] == "mercury":
+			diameter = mercury_diameter
+
+		var col := idx % cols
+		var row := idx / cols
+
+		var holder := Node2D.new()
+		holder.name = "Planet_%02d_%s" % [idx, str(def["name"]).replace(" ", "_")]
+		holder.position = Vector2(float(col) * column_spacing, float(row) * row_spacing)
+		_grid_root.add_child(holder)
+
+		var seed_val := _rng.randf_range(1.5, 45.0)
+		var rot_val := _rng.randf_range(0.0, TAU)
+
+		var body_mat := ShaderMaterial.new()
+		body_mat.shader = shader
+		body_mat.set_shader_parameter("pixels", default_pixels)
+		body_mat.set_shader_parameter("outline_width_px", outline_width_px)
+		body_mat.set_shader_parameter("seed", seed_val)
+		body_mat.set_shader_parameter("rotation", rot_val)
+		if int(def["preset"]) >= 0:
+			body_mat.set_shader_parameter("palette_preset", int(def["preset"]))
+		_all_mats.append(body_mat)
+
+		var body_sprite := Sprite2D.new()
+		body_sprite.name = "Surface"
+		body_sprite.texture = _white_tex
+		body_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		body_sprite.scale = Vector2.ONE * diameter
+		body_sprite.material = body_mat
+		holder.add_child(body_sprite)
+
+		var cloud_file: String = str(def["clouds"])
+		if cloud_file != "":
+			var cloud_path := shaders_dir.path_join(cloud_file)
+			if ResourceLoader.exists(cloud_path):
+				var cloud_mat := ShaderMaterial.new()
+				cloud_mat.shader = load(cloud_path)
+				cloud_mat.set_shader_parameter("pixels", default_pixels)
+				cloud_mat.set_shader_parameter("outline_width_px", outline_width_px)
+				cloud_mat.set_shader_parameter("seed", seed_val + 11.7)
+				cloud_mat.set_shader_parameter("rotation", rot_val)
+				_all_mats.append(cloud_mat)
+
+				var cloud_sprite := Sprite2D.new()
+				cloud_sprite.name = "Clouds"
+				cloud_sprite.texture = _white_tex
+				cloud_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+				cloud_sprite.scale = Vector2.ONE * diameter
+				cloud_sprite.material = cloud_mat
+				cloud_sprite.z_index = 1
+				holder.add_child(cloud_sprite)
+				_cloud_sprites.append(cloud_sprite)
+
+		var lbl := Label.new()
+		lbl.text = "%s" % [def["name"]]
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.position = Vector2(-140.0, diameter * 0.5 + 16.0)
+		lbl.size = Vector2(280.0, 28.0)
+		holder.add_child(lbl)
+
+
+func _update_all_lights() -> void:
+	var rad := deg_to_rad(light_angle_deg)
+	var light_origin := Vector2(0.5, 0.5) + Vector2(cos(rad), sin(rad)) * light_distance
+	for mat in _all_mats:
+		mat.set_shader_parameter("light_origin", light_origin)
+
+
+func _randomize_seeds() -> void:
+	for mat in _all_mats:
+		mat.set_shader_parameter("seed", _rng.randf_range(1.5, 95.0))
+		mat.set_shader_parameter("rotation", _rng.randf_range(0.0, TAU))
