@@ -2,16 +2,16 @@ shader_type canvas_item;
 render_mode blend_mix;
 
 // ============================================================================
-// Single-Layer Slowly Rolling Lava Planet Shader
-// Organic curved-edge tectonic basalt plates (multi-scale warped Voronoi) with
-// dramatic noise-gradient magma vein width variation (no uniform soccer-ball look)
+// Single-Layer Slowly Rolling Lava Fissures Planet Shader (Lightning Branching)
+// Dark volcanic crust split by jagged, hierarchical lightning-like molten lava
+// fissures (main magma trunks -> forked branches -> fine tapering cracks)
 // + Power of Ten thick shaded outline
 // ============================================================================
 
 group_uniforms Pixel_And_Shape;
 uniform float pixels : hint_range(16.0, 1024.0, 2.0) = 180.0;
 uniform float rotation : hint_range(0.0, 6.283185) = 0.0;
-uniform float seed : hint_range(1.0, 100.0) = 3.7;
+uniform float seed : hint_range(1.0, 100.0) = 6.8;
 uniform float outline_width_px : hint_range(1.0, 12.0, 0.5) = 3.0;
 uniform float roll_speed : hint_range(-0.5, 0.5, 0.005) = 0.015;
 
@@ -23,47 +23,52 @@ uniform float light_border_2 : hint_range(0.0, 1.0) = 0.26;
 uniform bool should_dither = true;
 uniform float dither_strength : hint_range(0.0, 0.2) = 0.06;
 
-group_uniforms Tectonic_Lava_Veins;
-uniform float plate_scale : hint_range(2.0, 12.0) = 4.0;
-uniform float edge_curve : hint_range(0.2, 2.2) = 1.25;
-uniform float vein_width_min : hint_range(0.0, 0.08) = 0.015;
-uniform float vein_width_max : hint_range(0.05, 0.30) = 0.175;
-uniform float crust_roughness : hint_range(0.0, 0.3) = 0.16;
-uniform int octaves : hint_range(1, 5) = 4;
+group_uniforms Lightning_Lava_Fissures;
+uniform float bolt_scale : hint_range(1.5, 8.0, 0.1) = 3.0;
+uniform float bolt_jaggedness : hint_range(0.4, 2.5, 0.05) = 1.35;
+uniform float vein_width : hint_range(0.03, 0.20, 0.005) = 0.095;
+uniform float branch_reach : hint_range(0.2, 1.0, 0.05) = 0.72;
+uniform float crust_scale : hint_range(2.0, 18.0, 0.5) = 6.5;
+uniform int octaves : hint_range(1, 4) = 3;
 
 group_uniforms Palette_Crust;
-uniform vec4 crust_light : source_color = vec4(0.451, 0.263, 0.302, 1.0); // #73434d
-uniform vec4 crust_mid : source_color = vec4(0.286, 0.169, 0.212, 1.0);   // #492b36
-uniform vec4 crust_dark : source_color = vec4(0.157, 0.102, 0.145, 1.0);  // #281a25
+uniform vec4 crust_light : source_color = vec4(0.369, 0.220, 0.263, 1.0); // #5e3843
+uniform vec4 crust_mid : source_color = vec4(0.231, 0.141, 0.188, 1.0);   // #3b2430
+uniform vec4 crust_dark : source_color = vec4(0.125, 0.082, 0.122, 1.0);  // #20151f
 
 group_uniforms Palette_Lava;
-uniform vec4 lava_hot : source_color = vec4(1.000, 0.851, 0.369, 1.0);    // #ffd95e
-uniform vec4 lava_mid : source_color = vec4(0.965, 0.369, 0.184, 1.0);    // #f65e2f
-uniform vec4 lava_cool : source_color = vec4(0.651, 0.153, 0.220, 1.0);   // #a62738
+uniform vec4 lava_hot : source_color = vec4(1.000, 0.878, 0.420, 1.0);    // #ffe06b
+uniform vec4 lava_mid : source_color = vec4(0.980, 0.396, 0.173, 1.0);    // #fa652c
+uniform vec4 lava_cool : source_color = vec4(0.678, 0.153, 0.235, 1.0);   // #ad273c
 
 group_uniforms Palette_Outline;
-uniform vec4 outline_light : source_color = vec4(0.941, 0.459, 0.224, 1.0); // #f07539
-uniform vec4 outline_mid : source_color = vec4(0.478, 0.180, 0.224, 1.0);   // #7a2e39
-uniform vec4 outline_dark : source_color = vec4(0.110, 0.063, 0.106, 1.0);  // #1c101b
+uniform vec4 outline_light : source_color = vec4(0.961, 0.486, 0.224, 1.0); // #f57c39
+uniform vec4 outline_mid : source_color = vec4(0.498, 0.173, 0.227, 1.0);   // #7f2c3a
+uniform vec4 outline_dark : source_color = vec4(0.098, 0.055, 0.098, 1.0);  // #190e19
 uniform float outline_light_border : hint_range(0.0, 1.0) = 0.64;
 uniform float outline_shadow_border : hint_range(0.0, 1.0) = 0.30;
 
 float rand(vec2 p) {
-	return fract(sin(dot(p + vec2(seed * 1.37, seed * 2.13), vec2(127.1, 311.7))) * 43758.5453123);
+	return fract(sin(dot(p + vec2(seed * 1.39, seed * 2.17), vec2(127.1, 311.7))) * 43758.5453123);
 }
 
-vec2 rand2(vec2 p) {
-	vec2 q = p + vec2(seed * 1.83, seed * 2.91);
-	return fract(sin(vec2(
-		dot(q, vec2(127.1, 311.7)),
-		dot(q, vec2(269.5, 183.3))
-	)) * 43758.5453123);
-}
-
-float value_noise(vec2 p) {
+// Sharp linear value noise creates angular zig-zag lightning kinks instead of rounded blobs
+float jagged_noise(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
-	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+	float a = rand(i);
+	float b = rand(i + vec2(1.0, 0.0));
+	float c = rand(i + vec2(0.0, 1.0));
+	float d = rand(i + vec2(1.0, 1.0));
+
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float smooth_noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
 
 	float a = rand(i);
 	float b = rand(i + vec2(1.0, 0.0));
@@ -73,54 +78,30 @@ float value_noise(vec2 p) {
 	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-float fbm(vec2 p) {
+// Jagged multi-octave field whose 0.0 zero-crossings form crisp lightning fissures
+float lightning_field(vec2 p, int octs) {
 	float val = 0.0;
-	float amp = 0.5;
+	float amp = 0.54;
 	mat2 rot = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
-	for (int i = 0; i < 5; i++) {
-		if (i >= octaves) break;
-		val += value_noise(p) * amp;
-		p = rot * p * 2.01 + vec2(17.1, 31.7);
-		amp *= 0.5;
+	for (int i = 0; i < 4; i++) {
+		if (i >= octs) break;
+		val += (jagged_noise(p) - 0.5) * amp;
+		p = rot * p * 2.15 + vec2(17.3, 29.1);
+		amp *= 0.52;
 	}
 	return val;
 }
 
-vec2 voronoi_plates(vec2 x) {
-	vec2 n = floor(x);
-	vec2 f = fract(x);
-
-	vec2 mg, mr;
-	float md = 8.0;
-	vec2 best_id = vec2(0.0);
-
-	for (int j = -1; j <= 1; j++) {
-		for (int i = -1; i <= 1; i++) {
-			vec2 g = vec2(float(i), float(j));
-			vec2 o = rand2(n + g) * 0.90 + 0.05;
-			vec2 r = g + o - f;
-			float d = dot(r, r);
-			if (d < md) {
-				md = d;
-				mr = r;
-				mg = g;
-				best_id = n + g;
-			}
-		}
+float crust_fbm(vec2 p) {
+	float val = 0.0;
+	float amp = 0.5;
+	mat2 rot = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
+	for (int i = 0; i < 3; i++) {
+		val += smooth_noise(p) * amp;
+		p = rot * p * 2.02 + vec2(11.3, 19.7);
+		amp *= 0.5;
 	}
-
-	md = 8.0;
-	for (int j = -1; j <= 1; j++) {
-		for (int i = -1; i <= 1; i++) {
-			vec2 g = mg + vec2(float(i), float(j));
-			vec2 o = rand2(n + g) * 0.90 + 0.05;
-			vec2 r = g + o - f;
-			if (dot(mr - r, mr - r) > 0.00001) {
-				md = min(md, dot(0.5 * (mr + r), normalize(r - mr)));
-			}
-		}
-	}
-	return vec2(md, rand(best_id));
+	return val;
 }
 
 vec2 rotate_uv(vec2 coord, float angle) {
@@ -180,51 +161,52 @@ void fragment() {
 		float ndotl = clamp(dot(normal, light_dir), 0.0, 1.0);
 
 		vec2 uv_s = spherify_inner(rotate_uv(uv, rotation), inner_r);
-		uv_s.x += TIME * roll_speed;
+		vec2 uv_roll = uv_s + vec2(TIME * roll_speed, 0.0);
 
-		// Two-scale curved noise gradient warp bends tectonic plates organically
-		vec2 warp_broad = vec2(
-			fbm(uv_s * 2.2 + vec2(2.1, 4.7)) - 0.5,
-			fbm(uv_s * 2.2 + vec2(9.4, 1.3)) - 0.5
-		) * edge_curve;
-		vec2 warp_fine = vec2(
-			fbm(uv_s * 5.6 + vec2(6.2, 2.8)) - 0.5,
-			fbm(uv_s * 5.6 + vec2(1.9, 8.5)) - 0.5
-		) * (edge_curve * 0.34);
-		vec2 warped_p = uv_s * plate_scale + warp_broad + warp_fine;
+		// Sharp angular displacement warp for jagged lightning-like magma fractures
+		vec2 warp = vec2(
+			lightning_field(uv_roll * (bolt_scale * 1.45), 2),
+			lightning_field(uv_roll * (bolt_scale * 1.45) + vec2(9.4, 5.2), 2)
+		) * bolt_jaggedness;
 
-		// Primary tectonic crust plates + localized secondary magma rifts
-		vec2 vp_main = voronoi_plates(warped_p);
-		vec2 vp_sub = voronoi_plates(warped_p * 1.9 + vec2(5.1, 8.7));
+		vec2 bp = uv_roll * bolt_scale + warp;
 
-		// High-contrast noise gradient drives dramatic magma vein width variation
-		float width_grad = smoothstep(0.22, 0.78, fbm(uv_s * 3.2 + vec2(5.2, 8.1)));
-		float edge_detail = fbm(uv_s * 8.0 + vec2(3.4, 7.2));
-		float main_w = mix(vein_width_min, vein_width_max, width_grad) * mix(0.60, 1.40, edge_detail);
+		// 1. Primary magma trunks (bold jagged fractures across the planet)
+		float f_trunk = abs(lightning_field(bp, octaves));
+		float trunk_mask = 1.0 - smoothstep(0.0, vein_width * 0.72, f_trunk);
+		float trunk_halo = 1.0 - smoothstep(0.0, 0.24 * branch_reach, f_trunk);
 
-		float sub_zone = smoothstep(0.45, 0.72, fbm(uv_s * 2.5 + vec2(10.3, 4.1)));
-		float sub_w = main_w * 0.45 * sub_zone;
+		// 2. Secondary forked magma branches (angled ~42 deg off main trunks, tapering outward)
+		vec2 bp_fork1 = mat2(vec2(0.74, -0.67), vec2(0.67, 0.74)) * (bp * 2.15) + vec2(4.7, 11.3);
+		float f_b1 = abs(lightning_field(bp_fork1, octaves));
+		float b1_w = vein_width * 0.52 * (0.35 + 0.65 * trunk_halo);
+		float b1_mask = (1.0 - smoothstep(0.0, max(b1_w, 0.002), f_b1)) * smoothstep(0.08, 0.55, trunk_halo);
+		float b1_halo = (1.0 - smoothstep(0.0, 0.16 * branch_reach, f_b1)) * trunk_halo;
 
-		// Compute normalized heat across whichever fissure is closest
-		float heat_main = (vp_main.x < main_w) ? (1.0 - vp_main.x / max(main_w, 0.001)) : -1.0;
-		float heat_sub = (sub_w > 0.008 && vp_sub.x < sub_w) ? (1.0 - vp_sub.x / max(sub_w, 0.001)) * 0.85 : -1.0;
-		float best_heat = max(heat_main, heat_sub);
+		// 3. Fine tertiary magma cracks (angled -38 deg, tapering into hairline fracture tips)
+		vec2 bp_fork2 = mat2(vec2(0.79, 0.61), vec2(-0.61, 0.79)) * (bp * 4.1) + vec2(15.2, 6.8);
+		float f_b2 = abs(lightning_field(bp_fork2, 2));
+		float parent_halo = max(trunk_halo * 0.85, b1_halo);
+		float b2_w = vein_width * 0.34 * parent_halo;
+		float b2_mask = (1.0 - smoothstep(0.0, max(b2_w, 0.0015), f_b2)) * smoothstep(0.18, 0.65, parent_halo);
 
-		float crust_n = fbm(uv_s * 7.5 + vec2(4.2, 9.1));
+		// Combine hierarchy: hot magma trunks > glowing forks > thin cooling fracture tips
+		float bolt = max(trunk_mask, max(b1_mask * 0.80, b2_mask * 0.58));
+
+		float crust_n = crust_fbm(uv_roll * crust_scale + vec2(3.7, 8.2));
 
 		vec4 final_col;
-		if (best_heat >= 0.0) {
-			float heat = best_heat * mix(0.72, 1.15, ndotl) + dith * 0.4;
-			if (heat > 0.58) {
+		if (bolt > 0.14) {
+			float heat = bolt * mix(0.78, 1.12, ndotl) + dith * 0.4;
+			if (heat > 0.64) {
 				final_col = lava_hot;
-			} else if (heat > 0.25) {
+			} else if (heat > 0.32) {
 				final_col = lava_mid;
 			} else {
 				final_col = lava_cool;
 			}
 		} else {
-			float plate_tint = (vp_main.y - 0.5) * 0.14;
-			float shade = ndotl + plate_tint + (crust_n - 0.5) * crust_roughness + dith;
+			float shade = ndotl + (crust_n - 0.5) * 0.22 + dith;
 			if (shade > light_border_1) {
 				final_col = crust_light;
 			} else if (shade > light_border_2) {

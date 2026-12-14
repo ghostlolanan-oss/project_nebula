@@ -43,6 +43,8 @@ const PLANET_DEFS: Array[Dictionary] = [
 	{"name": "Neutron (Pulsar)",      "shader": "star_neutron_pulsar.gdshader",     "size_key": "star",    "clouds": "star_neutron_pulsar_fx.gdshader",    "preset": -1, "sync_overlay": true,  "overlay_z": -1},
 	{"name": "Neutron (Magnetar)",    "shader": "star_neutron_magnetar.gdshader",   "size_key": "star",    "clouds": "star_neutron_magnetar_fx.gdshader",  "preset": -1, "sync_overlay": true,  "overlay_z": 2},
 	{"name": "Black Hole",            "shader": "star_black_hole.gdshader",         "size_key": "star",    "clouds": "",                                   "preset": -1, "sync_overlay": false, "overlay_z": 2},
+	{"name": "Uranium Planet",        "shader": "planet_uranium.gdshader",               "size_key": "default", "clouds": "", "preset": -1, "sync_overlay": false, "overlay_z": 2},
+	{"name": "Black Hole (Interst.)", "shader": "star_black_hole_interstellar.gdshader", "size_key": "star",    "clouds": "", "preset": -1, "sync_overlay": false, "overlay_z": 2},
 ]
 
 var _white_tex: ImageTexture

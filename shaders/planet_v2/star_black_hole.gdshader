@@ -2,30 +2,31 @@ shader_type canvas_item;
 render_mode blend_mix;
 
 // ============================================================================
-// Single-Layer Black Hole Shader
-// Pitch-black event horizon, crisp white-red photon outline, and a glowing
-// accretion disk rolling across the equator AND gravitationally lensed over
-// the top and bottom with a white-yellow-orange-red plasma gradient
+// Single-Layer Black Hole Shader (Updated: Wider Disk + Seamless Lensed Blend)
+// Pitch-black event horizon, crisp white-red photon outline (never cut into),
+// and a larger, sweeping accretion disk smoothly merged with the top/bottom
+// gravitationally lensed arches (zero jagged right-angle corners on either side)
 // ============================================================================
 
 group_uniforms Pixel_And_Shape;
 uniform float pixels : hint_range(32.0, 1024.0, 2.0) = 240.0;
 uniform float rotation : hint_range(0.0, 6.283185) = 0.24;
 uniform float seed : hint_range(1.0, 100.0) = 9.1;
-uniform float bh_radius : hint_range(0.12, 0.28, 0.01) = 0.14;
-uniform float outline_width_px : hint_range(1.5, 10.0, 0.5) = 4.0;
+uniform float bh_radius : hint_range(0.10, 0.24, 0.005) = 0.14;
+uniform float outline_width_px : hint_range(1.5, 10.0, 0.5) = 3.5;
 
 group_uniforms Accretion_Disk;
-uniform float disk_speed : hint_range(-0.5, 0.5, 0.005) = 0.06;
-uniform float disk_outer_radius : hint_range(0.32, 0.49, 0.01) = 0.49;
-uniform float disk_tilt : hint_range(2.2, 5.5, 0.1) = 3.5;
-uniform float lensed_arch_thickness : hint_range(0.03, 0.12, 0.005) = 0.075;
+uniform float disk_speed : hint_range(-0.5, 0.5, 0.005) = 0.055;
+uniform float disk_outer_radius : hint_range(0.35, 0.495, 0.005) = 0.485;
+uniform float disk_tilt : hint_range(2.0, 5.0, 0.05) = 2.65;
+uniform float lensed_arch_thickness : hint_range(0.05, 0.18, 0.005) = 0.115;
+uniform float blend_smoothness : hint_range(0.05, 0.45, 0.01) = 0.26;
 uniform int octaves : hint_range(1, 4) = 3;
 uniform bool should_dither = true;
 uniform float dither_strength : hint_range(0.0, 0.15) = 0.055;
 
 group_uniforms Palette_Horizon;
-uniform vec4 col_void : source_color = vec4(0.016, 0.008, 0.024, 1.0);         // #040206 pitch black core
+uniform vec4 col_void : source_color = vec4(0.016, 0.008, 0.024, 1.0);            // #040206 pitch black core
 uniform vec4 outline_inner_white : source_color = vec4(1.000, 0.980, 0.941, 1.0); // #fffaf0 inner white photon ring
 uniform vec4 outline_outer_red : source_color = vec4(0.878, 0.165, 0.110, 1.0);   // #e02a1c outer red photon outline
 
@@ -66,6 +67,11 @@ float fbm(vec2 p) {
 	return val;
 }
 
+float smax(float a, float b, float k) {
+	float h = clamp(0.5 + 0.5 * (b - a) / max(k, 0.0001), 0.0, 1.0);
+	return mix(a, b, h) + k * h * (1.0 - h);
+}
+
 vec2 rotate_uv(vec2 coord, float angle) {
 	coord -= 0.5;
 	float c = cos(angle);
@@ -79,7 +85,6 @@ float bayer_2x2(vec2 cell) {
 	return (c.x * 2.0 + c.y * 3.0 - 4.0 * c.x * c.y) * 0.25 - 0.375;
 }
 
-// Seamless orbital plasma streak noise along a circular ring (zero atan seam)
 float orbital_plasma(float angle, float radial_pos, float t) {
 	float rot_a = angle - t * 6.283185;
 	vec2 ring_dir = vec2(cos(rot_a), sin(rot_a));
@@ -89,13 +94,13 @@ float orbital_plasma(float angle, float radial_pos, float t) {
 }
 
 vec4 disk_gradient_color(float heat) {
-	if (heat > 0.80) {
+	if (heat > 0.78) {
 		return disk_white;
-	} else if (heat > 0.60) {
+	} else if (heat > 0.58) {
 		return disk_yellow;
-	} else if (heat > 0.40) {
+	} else if (heat > 0.38) {
 		return disk_orange;
-	} else if (heat > 0.22) {
+	} else if (heat > 0.21) {
 		return disk_red;
 	}
 	return disk_crimson;
@@ -118,67 +123,51 @@ void fragment() {
 	float dith = should_dither ? bayer_2x2(cell) * dither_strength : 0.0;
 	float t = TIME * disk_speed;
 
-	// 1. Equatorial accretion disk (tilted ellipse passing in front at rel.y >= -0.015)
-	vec2 eq_p = vec2(rel.x, rel.y * disk_tilt);
-	float eq_r = length(eq_p);
-	float eq_ang = atan(eq_p.y, eq_p.x);
-	float eq_inner = bh_radius * 0.92;
-	float eq_norm = clamp((eq_r - eq_inner) / max(disk_outer_radius - eq_inner, 0.02), 0.0, 1.0);
-
-	float eq_mask = smoothstep(eq_inner - 0.02, eq_inner + 0.03, eq_r) * smoothstep(disk_outer_radius, disk_outer_radius - 0.08, eq_r);
-	float eq_streaks = orbital_plasma(eq_ang, eq_norm, t);
-	// Subtle relativistic Doppler brightening on the approaching side (-x)
-	float doppler = clamp(-rel.x / max(disk_outer_radius, 0.01) * 0.14, -0.10, 0.14);
-	float eq_heat = eq_mask * (1.0 - eq_norm * 0.72) * (0.62 + 0.62 * eq_streaks) + doppler * eq_mask;
-
-	// Front half of equatorial disk crosses IN FRONT of the black hole
-	bool is_front_disk = (rel.y > -0.012) && (eq_heat + dith > 0.16);
-
-	// 2. Gravitationally lensed accretion arches rolling over the TOP and BOTTOM
-	// Top arch is slightly taller/brighter; bottom arch mirrors underneath like Gargantua
-	float arch_inner = photon_outer - 0.008;
-	float arch_stretch_x = 1.08;
-	vec2 arch_p = vec2(rel.x / arch_stretch_x, rel.y);
-	float arch_r = length(arch_p);
-	float arch_ang = atan(arch_p.y, arch_p.x);
-
-	// Make top arch slightly fuller than bottom arch for realistic perspective
-	float hemi_scale = (rel.y < 0.0) ? 1.08 : 0.92;
-	float arch_width = lensed_arch_thickness * hemi_scale * (0.45 + 0.65 * abs(sin(arch_ang)));
-	float arch_norm = clamp((arch_r - arch_inner) / max(arch_width, 0.01), 0.0, 1.0);
-
-	// Smoothly merge arches into equatorial wings near rel.y == 0
-	float pole_weight = smoothstep(0.02, 0.24, abs(rel.y) / max(arch_r, 0.001));
-	float arch_mask = smoothstep(arch_inner - 0.012, arch_inner + 0.012, arch_r)
-		* smoothstep(1.0, 0.05, arch_norm)
-		* pole_weight;
-
-	// Opposite orbital flow direction on top vs bottom lensed images
-	float arch_t = (rel.y < 0.0) ? t * 1.15 : -t * 1.15;
-	float arch_streaks = orbital_plasma(arch_ang, arch_norm, arch_t);
-	float arch_heat = arch_mask * (1.0 - arch_norm * 0.78) * (0.68 + 0.56 * arch_streaks) + doppler * 0.7 * arch_mask;
-
-	// Combine disk layers behind the horizon
-	float bg_heat = max(eq_heat, arch_heat);
-
-	if (is_front_disk) {
-		// Equatorial accretion disk passing in front of the black hole
-		float h = clamp(eq_heat + dith, 0.0, 1.0);
-		COLOR = disk_gradient_color(h);
-	} else if (d <= bh_radius) {
-		// Pitch-black event horizon core
+	// Event horizon + crisp white-red photon outline always stay 100% circular & uncut
+	if (d <= bh_radius) {
 		COLOR = col_void;
 	} else if (d <= photon_mid) {
-		// Crisp white inner photon outline
 		COLOR = outline_inner_white;
 	} else if (d <= photon_outer) {
-		// Crisp red outer photon outline
 		COLOR = outline_outer_red;
-	} else if (bg_heat + dith > 0.14) {
-		// Lensed top/bottom arches + back equatorial disk
-		float h = clamp(bg_heat + dith, 0.0, 1.0);
-		COLOR = disk_gradient_color(h);
 	} else {
-		discard;
+		// 1. Wide sweeping equatorial accretion disk wings
+		vec2 eq_p = vec2(rel.x, rel.y * disk_tilt);
+		float eq_r = length(eq_p);
+		float eq_ang = atan(eq_p.y, eq_p.x);
+		float eq_inner = photon_outer * 0.92;
+		float eq_norm = clamp((eq_r - eq_inner) / max(disk_outer_radius - eq_inner, 0.02), 0.0, 1.0);
+
+		float eq_mask = smoothstep(eq_inner - 0.02, eq_inner + 0.025, eq_r)
+			* smoothstep(disk_outer_radius, disk_outer_radius - 0.075, eq_r);
+		float eq_streaks = orbital_plasma(eq_ang, eq_norm, t);
+		float doppler = clamp(-rel.x / max(disk_outer_radius, 0.01) * 0.14, -0.10, 0.14);
+		float eq_heat = eq_mask * (1.0 - eq_norm * 0.62) * (0.68 + 0.58 * eq_streaks) + doppler * eq_mask;
+
+		// 2. Gravitationally lensed accretion arches rolling smoothly over TOP & BOTTOM
+		// Gently flared horizontally so it curves seamlessly into the equatorial wings
+		float arch_inner = photon_outer - 0.005;
+		vec2 arch_p = vec2(rel.x / 1.14, rel.y);
+		float arch_r = length(arch_p);
+		float arch_ang = atan(arch_p.y, arch_p.x);
+
+		float hemi_scale = (rel.y < 0.0) ? 1.14 : 0.96;
+		float arch_width = lensed_arch_thickness * hemi_scale * (0.68 + 0.44 * abs(sin(arch_ang)));
+		float arch_norm = clamp((arch_r - arch_inner) / max(arch_width, 0.01), 0.0, 1.0);
+
+		float arch_mask = smoothstep(arch_inner - 0.012, arch_inner + 0.008, arch_r)
+			* smoothstep(1.0, 0.05, arch_norm);
+
+		float arch_t = (rel.y < 0.0) ? t * 1.15 : -t * 1.15;
+		float arch_streaks = orbital_plasma(arch_ang, arch_norm, arch_t);
+		float arch_heat = arch_mask * (1.0 - arch_norm * 0.72) * (0.72 + 0.52 * arch_streaks) + doppler * 0.7 * arch_mask;
+
+		// Smooth union (smax) eliminates jagged right-angle notches where wings meet the lensed halo
+		float total_heat = smax(eq_heat, arch_heat, blend_smoothness) + dith;
+		if (total_heat > 0.14) {
+			COLOR = disk_gradient_color(clamp(total_heat, 0.0, 1.0));
+		} else {
+			discard;
+		}
 	}
 }
