@@ -35,8 +35,8 @@ const PLANET_DEFS: Array[Dictionary] = [
 	{"name": "Earth (Puffy Clouds)",  "shader": "planet_earth.gdshader",            "size_key": "default", "clouds": "planet_clouds.gdshader",             "preset": -1, "sync_overlay": false, "overlay_z": 2},
 	{"name": "Earth (Wispy Clouds)",  "shader": "planet_earth.gdshader",            "size_key": "default", "clouds": "planet_clouds_wispy.gdshader",       "preset": -1, "sync_overlay": false, "overlay_z": 2},
 	{"name": "Ice (Rounded Cracks)",  "shader": "planet_ice.gdshader",              "size_key": "default", "clouds": "planet_clouds_wispy.gdshader",       "preset": -1, "sync_overlay": false, "overlay_z": 2},
-	{"name": "Ice (Icy Wind)",        "shader": "planet_ice_wind.gdshader",         "size_key": "default", "clouds": "",                                   "preset": -1, "sync_overlay": false, "overlay_z": 2},
-	{"name": "Gas Giant (Pink-Purp)", "shader": "planet_gas_giant.gdshader",        "size_key": "gas",     "clouds": "",                                   "preset": 0,  "sync_overlay": false, "overlay_z": 2},
+	{"name": "Ice (Icy Wind)",        "shader": "planet_ice_wind.gdshader",         "size_key": "default", "clouds": "planet_clouds_circular_wavy.gdshader",                                   "preset": -1, "sync_overlay": false, "overlay_z": 2},
+	{"name": "Gas Giant (Pink-Purp)", "shader": "planet_gas_giant.gdshader",        "size_key": "gas",     "clouds": "",                                   "preset": 1,  "sync_overlay": false, "overlay_z": 2},
 	{"name": "Gas Giant (Vortex)",    "shader": "planet_gas_giant_vortex.gdshader", "size_key": "gas",     "clouds": "",                                   "preset": 0,  "sync_overlay": false, "overlay_z": 2},
 	{"name": "Red Dwarf",             "shader": "star_red_dwarf.gdshader",          "size_key": "star",    "clouds": "star_red_dwarf_corona.gdshader",     "preset": -1, "sync_overlay": true,  "overlay_z": 2},
 	{"name": "Brown Dwarf",           "shader": "star_brown_dwarf.gdshader",        "size_key": "star",    "clouds": "",                                   "preset": -1, "sync_overlay": false, "overlay_z": 2},
@@ -45,6 +45,8 @@ const PLANET_DEFS: Array[Dictionary] = [
 	{"name": "Black Hole",            "shader": "star_black_hole.gdshader",         "size_key": "star",    "clouds": "",                                   "preset": -1, "sync_overlay": false, "overlay_z": 2},
 	{"name": "Uranium Planet",        "shader": "planet_uranium.gdshader",               "size_key": "default", "clouds": "", "preset": -1, "sync_overlay": false, "overlay_z": 2},
 	{"name": "Black Hole (Interst.)", "shader": "star_black_hole_interstellar.gdshader", "size_key": "star",    "clouds": "", "preset": -1, "sync_overlay": false, "overlay_z": 2},
+	{"name": "Earth (Purple)",        "shader": "planet_earth_purple.gdshader",     "size_key": "default", "clouds": "planet_clouds.gdshader", "preset": -1, "sync_overlay": false, "overlay_z": 2},
+	{"name": "Moon",          "shader": "planet_moon.gdshader",          "size_key": "mercury", "clouds": "",                                   "preset": -1, "sync_overlay": false, "overlay_z": 2},
 ]
 
 var _white_tex: ImageTexture

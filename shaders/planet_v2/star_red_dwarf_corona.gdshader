@@ -2,10 +2,10 @@ shader_type canvas_item;
 render_mode blend_mix;
 
 // ============================================================================
-// Red Dwarf In-Front Corona Overlay (Directly adapted from PixelPlanets StarFlares)
+// Red Dwarf In-Front Corona Overlay (PixelPlanets StarFlares + Anti-Blink Floor)
 // Place on an overlay Sprite2D (z_index = 2, IN FRONT of star_red_dwarf.gdshader)
-// Solid wavy white-yellow ring-like ejections rising continuously from the
-// surface and expanding outward past the rim.
+// Solid wavy white-yellow ring-like ejections with a guaranteed minimum pixel
+// thickness so thin filaments never alias or blink in/out at 0.5-1 px.
 // ============================================================================
 
 group_uniforms Pixel_And_Shape;
@@ -18,6 +18,7 @@ uniform bool should_dither = true;
 group_uniforms PixelPlanets_Flares;
 uniform float storm_width : hint_range(0.0, 0.45, 0.01) = 0.16;
 uniform float storm_dither_width : hint_range(0.0, 0.25, 0.005) = 0.055;
+uniform float min_line_width_px : hint_range(1.0, 5.0, 0.25) = 2.25; // Floor preventing 0.5-1px blinking lines
 uniform float scale : hint_range(0.2, 4.0, 0.05) = 1.6;
 uniform float circle_amount : hint_range(1.5, 10.0, 0.5) = 2.0;
 uniform float circle_scale : hint_range(0.2, 2.0, 0.05) = 1.25;
@@ -54,7 +55,6 @@ float circle(vec2 uv) {
 	float r = rand(rand_co);
 	r = clamp(r, invert * 0.5, 1.0 - invert * 0.5);
 	float circ = distance(uv, vec2(r));
-	// Keep minimum radius floor (0.45..1.0) so rings always appear regardless of random seed
 	float radius_rand = 0.45 + 0.55 * rand(rand_co * 1.5);
 	return smoothstep(circ, circ + 0.5, invert * circle_scale * radius_rand);
 }
@@ -90,6 +90,19 @@ bool dither_check(vec2 cell) {
 	return mod(cell.x + cell.y, 2.0) < 1.0;
 }
 
+// Evaluates the wavy StarFlares scalar field at a rotated UV point
+float sample_corona_nc(vec2 uv, float t, out float n2_out) {
+	float d = distance(uv, vec2(0.5));
+	float angle = atan(uv.x - 0.5, uv.y - 0.5) * 0.4;
+	vec2 circleUV = vec2(d, angle);
+
+	float n = fbm(circleUV * size - t);
+	float nc = circle(circleUV * scale - t + n) * 1.5;
+	n2_out = fbm(circleUV * size - t * 1.6 + vec2(100.0, 100.0));
+	nc -= n2_out * 0.1;
+	return nc;
+}
+
 void fragment() {
 	vec2 cell = floor(UV * pixels);
 	vec2 pixelized = (cell + 0.5) / pixels;
@@ -97,33 +110,48 @@ void fragment() {
 	bool dith = dither_check(cell);
 	vec2 uv = rotate_uv(pixelized, rotation);
 
-	// Distance from center (keep inside circular quad bounds)
 	float d = distance(uv, vec2(0.5));
 	if (d > 0.495) {
 		discard;
 	}
 
-	// PixelPlanets StarFlares polar coordinate mapping for eternally outward-rising rings
-	float angle = atan(uv.x - 0.5, uv.y - 0.5) * 0.4;
-	vec2 circleUV = vec2(d, angle);
-
 	float t = TIME * time_speed;
-	float n = fbm(circleUV * size - t);
-	float nc = circle(circleUV * scale - t + n);
+	float n2;
+	float nc = sample_corona_nc(uv, t, n2);
 
-	nc *= 1.5;
-	float n2 = fbm(circleUV * size - t * 1.6 + vec2(100.0, 100.0));
-	nc -= n2 * 0.1;
+	// Step away from the atan seam at uv.x == 0.5 to estimate exact per-pixel gradient
+	float px_step = 1.0 / pixels;
+	float sx = (uv.x < 0.5) ? -px_step : px_step;
+	float sy = (uv.y < 0.5) ? -px_step : px_step;
+	float dummy;
+	float nc_x = sample_corona_nc(uv + vec2(sx, 0.0), t, dummy);
+	float nc_y = sample_corona_nc(uv + vec2(0.0, sy), t, dummy);
+	float grad_px = clamp(length(vec2(nc_x - nc, nc_y - nc)), 0.004, 0.22);
 
-	// Solid wavy ring band via PixelPlanets double-threshold cutout
-	// Exists cleanly from surface out past star_radius (up to d = (1.0 - storm_width) * 0.5 = 0.42)
+	// Original band lies in [storm_width + d, 1.0 - d] -> centerline & natural half-width
+	float band_mid = 0.5 * (1.0 + storm_width);
+	float band_hw = 0.5 * (1.0 - storm_width) - d;
+
+	// Stop the band cleanly before it pinches into sub-pixel specks at the outer limit
+	float pinch_cutoff = 0.014;
+	if (band_hw <= pinch_cutoff) {
+		discard;
+	}
+
+	// Distance from ring centerline & band half-width measured directly in screen pixels
+	float dist_px = abs(nc - band_mid) / grad_px;
+	float natural_hw_px = band_hw / grad_px;
+
+	// Guarantee every visible filament stays at least min_line_width_px solid pixels wide
+	float min_hw_px = min_line_width_px * 0.5;
+	float eff_hw_px = max(natural_hw_px, min_hw_px);
+	float dither_extra_px = (storm_dither_width / grad_px) * 0.55;
+
 	float a = 0.0;
-	if (1.0 - d > nc) {
-		if (nc > storm_width - storm_dither_width + d && (dith || !should_dither)) {
-			a = 1.0;
-		} else if (nc > storm_width + d) {
-			a = 1.0;
-		}
+	if (dist_px <= eff_hw_px) {
+		a = 1.0;
+	} else if (should_dither && dith && dist_px <= eff_hw_px + clamp(dither_extra_px, 0.5, 2.2)) {
+		a = 1.0;
 	}
 
 	// Keep the very center clear so rings rise from the surface outward
@@ -133,7 +161,6 @@ void fragment() {
 		discard;
 	}
 
-	// Solid white-yellow ring coloring
 	float interp = clamp(floor(n2 + nc), 0.0, 1.0);
 	vec4 col = (interp >= 1.0) ? col_white : col_yellow;
 
