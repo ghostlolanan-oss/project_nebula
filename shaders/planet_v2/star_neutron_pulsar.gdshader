@@ -2,79 +2,91 @@ shader_type canvas_item;
 render_mode blend_mix;
 
 // ============================================================================
-// Neutron Star Version 1 (Pulsar) - Base Core Shader
-// Luminous ice-white / pale cyan marbled sphere with crisp blazing white rim
-// and soft electric-blue outer glow (matches Pulsar & Dipole references).
-// Pair with star_neutron_pulsar_fx.gdshader on an IN-FRONT overlay (z_index=2).
+// Planet V2 - 2.5D/3D Neutron Star / Pulsar Core Shader (Body Layer, z_index = 0)
+// Compact, blazing blue-white 3D rotating neutron star with glowing magnetic
+// polar hot-spots, etched surface flux currents converging at both poles, and
+// a crisp white-cyan outline. Pairs with star_neutron_pulsar_fx.gdshader at z = -1.
 // ============================================================================
 
 group_uniforms Pixel_And_Shape;
-uniform float pixels : hint_range(32.0, 1024.0, 2.0) = 300.0;
-uniform float rotation : hint_range(0.0, 6.283185) = 0.35;
-uniform float seed : hint_range(1.0, 100.0) = 7.7;
-uniform float star_radius : hint_range(0.10, 0.28, 0.01) = 0.16;
-uniform float outline_width_px : hint_range(1.0, 8.0, 0.5) = 2.5;
+uniform float pixels : hint_range(32.0, 1024.0, 2.0) = 240.0;
+uniform float rotation : hint_range(0.0, 6.283185) = 0.38;
+uniform float seed : hint_range(1.0, 100.0) = 7.4;
+uniform float star_radius : hint_range(0.10, 0.36, 0.005) = 0.16;
+uniform float outline_width_px : hint_range(1.0, 8.0, 0.5) = 2.0;
 
-group_uniforms Surface_And_Glow;
-uniform float anim_speed : hint_range(0.0, 0.5, 0.005) = 0.035;
-uniform float halo_reach : hint_range(0.03, 0.16, 0.005) = 0.095;
-uniform int octaves : hint_range(1, 4) = 3;
+group_uniforms Surface_Plasma_And_Spin;
+uniform float roll_speed : hint_range(-1.5, 1.5, 0.01) = 0.16;        // Brisk neutron-star spin
+uniform float anim_speed : hint_range(0.0, 2.0, 0.02) = 0.28;        // Surface magnetic crackle speed
+uniform float plasma_scale : hint_range(3.0, 14.0, 0.2) = 6.2;
+uniform float surface_flux_strength : hint_range(0.0, 1.0, 0.02) = 0.55; // Glowing field lines etched across crust
+uniform float pole_hotspot_size : hint_range(0.15, 0.65, 0.02) = 0.36;   // Bright magnetic jet anchor caps
 uniform bool should_dither = true;
-uniform float dither_strength : hint_range(0.0, 0.12) = 0.045;
+uniform float dither_strength : hint_range(0.0, 0.14) = 0.045;
 
-group_uniforms Palette;
-uniform vec4 col_white : source_color = vec4(0.988, 0.996, 1.000, 1.0);     // #fcfeff blazing white center
-uniform vec4 col_ice : source_color = vec4(0.796, 0.961, 1.000, 1.0);       // #cbf5ff luminous ice cyan
-uniform vec4 col_sky : source_color = vec4(0.514, 0.843, 1.000, 1.0);       // #83d7ff pale sky blue marble
-uniform vec4 col_blue : source_color = vec4(0.247, 0.561, 0.980, 1.0);      // #3f8ffa soft cobalt marbling
-uniform vec4 outline_col : source_color = vec4(0.965, 0.992, 1.000, 1.0);   // #f6fdff crisp luminous white rim
-uniform vec4 halo_inner : source_color = vec4(0.329, 0.682, 1.000, 0.65);   // #54aeff inner glow
-uniform vec4 halo_outer : source_color = vec4(0.212, 0.251, 0.780, 0.38);   // #3640c7 soft indigo-blue glow
+group_uniforms Palette_Pulsar_Core;
+uniform vec4 col_core : source_color = vec4(0.976, 0.996, 1.000, 1.0);   // #f9feff blazing polar white
+uniform vec4 col_hot : source_color = vec4(0.753, 0.945, 1.000, 1.0);    // #c0f1ff electric ice-cyan
+uniform vec4 col_mid : source_color = vec4(0.376, 0.753, 0.988, 1.0);    // #60c0fc vivid neutron blue
+uniform vec4 col_cool : source_color = vec4(0.173, 0.443, 0.859, 1.0);   // #2c71db deep sapphire plasma
+uniform vec4 col_trough : source_color = vec4(0.094, 0.235, 0.608, 1.0); // #183c9b dense magnetic trough
+uniform vec4 outline_col : source_color = vec4(0.910, 0.980, 1.000, 1.0);// #e8faff crisp radiant rim
 
-float rand(vec2 p) {
-	return fract(sin(dot(p + vec2(seed * 1.91, seed * 2.63), vec2(127.1, 311.7))) * 43758.5453123);
+const mat3 OCT_ROT = mat3(
+	vec3(0.80, 0.48, 0.36),
+	vec3(-0.60, 0.64, 0.48),
+	vec3(0.00, -0.60, 0.80)
+);
+
+vec2 rot2(vec2 v, float a) {
+	float c = cos(a);
+	float s = sin(a);
+	return mat2(vec2(c, -s), vec2(s, c)) * v;
 }
 
-float value_noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-
-	float a = rand(i);
-	float b = rand(i + vec2(1.0, 0.0));
-	float c = rand(i + vec2(0.0, 1.0));
-	float d = rand(i + vec2(1.0, 1.0));
-
-	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+vec3 rotate_y(vec3 v, float a) {
+	float s = sin(a);
+	float c = cos(a);
+	return vec3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
 }
 
-float fbm(vec2 p) {
+float hash13(vec3 p3) {
+	p3 = fract(p3 * 0.1031);
+	p3 += dot(p3, p3.zyx + 31.32);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float noise3d(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+	float n000 = hash13(i + vec3(0.0, 0.0, 0.0));
+	float n100 = hash13(i + vec3(1.0, 0.0, 0.0));
+	float n010 = hash13(i + vec3(0.0, 1.0, 0.0));
+	float n110 = hash13(i + vec3(1.0, 1.0, 0.0));
+	float n001 = hash13(i + vec3(0.0, 0.0, 1.0));
+	float n101 = hash13(i + vec3(1.0, 0.0, 1.0));
+	float n011 = hash13(i + vec3(0.0, 1.0, 1.0));
+	float n111 = hash13(i + vec3(1.0, 1.0, 1.0));
+
+	float nx00 = mix(n000, n100, u.x);
+	float nx10 = mix(n010, n110, u.x);
+	float nx01 = mix(n001, n101, u.x);
+	float nx11 = mix(n011, n111, u.x);
+
+	return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
+}
+
+float fbm3d(vec3 p) {
 	float val = 0.0;
-	float amp = 0.5;
-	mat2 rot = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
-	for (int i = 0; i < 4; i++) {
-		if (i >= octaves) break;
-		val += value_noise(p) * amp;
-		p = rot * p * 2.02 + vec2(9.4, 17.8);
-		amp *= 0.5;
+	float amp = 0.56;
+	for (int i = 0; i < 3; i++) {
+		val += noise3d(p) * amp;
+		p = OCT_ROT * p * 2.04 + vec3(11.3, 19.7, 7.1);
+		amp *= 0.44;
 	}
 	return val;
-}
-
-vec2 rotate_uv(vec2 coord, float angle) {
-	coord -= 0.5;
-	float c = cos(angle);
-	float s = sin(angle);
-	coord = mat2(vec2(c, -s), vec2(s, c)) * coord;
-	return coord + 0.5;
-}
-
-vec2 spherify_inner(vec2 uv, float inner_r) {
-	vec2 centered = (uv - 0.5) / max(inner_r, 0.001);
-	float r2 = min(dot(centered, centered), 0.9999);
-	float z = sqrt(1.0 - r2);
-	vec2 sphere = centered / (z + 1.0);
-	return sphere * 0.5 + 0.5;
 }
 
 float bayer_2x2(vec2 cell) {
@@ -85,52 +97,60 @@ float bayer_2x2(vec2 cell) {
 void fragment() {
 	vec2 cell = floor(UV * pixels);
 	vec2 uv = (cell + 0.5) / pixels;
-	vec2 uv_rot = rotate_uv(uv, rotation);
+	vec2 rel = rot2(uv - vec2(0.5), rotation);
 
-	vec2 rel = uv_rot - vec2(0.5);
+	float outline_r = outline_width_px / pixels;
+	float inner_r = max(star_radius - outline_r, 0.03);
 	float d = length(rel);
-	float max_r = min(star_radius + halo_reach, 0.495);
 
-	if (d > max_r) {
+	if (d > star_radius) {
 		discard;
 	}
 
-	float outline_r = outline_width_px / pixels;
-	float inner_r = max(star_radius - outline_r, 0.04);
 	float dith = should_dither ? bayer_2x2(cell) * dither_strength : 0.0;
-	float t = TIME * anim_speed;
 
 	if (d <= inner_r) {
-		// Incandescent pale ice-white sphere with delicate sky-blue marbled clouds
-		vec2 uv_s = spherify_inner(uv_rot, inner_r);
-		vec2 p_roll = vec2(uv_s.x + t * 0.55, uv_s.y);
+		vec2 p = rel / inner_r;
+		float z = sqrt(max(0.0, 1.0 - dot(p, p)));
+		vec3 screen_n = normalize(vec3(p, z));
 
-		float m1 = fbm(p_roll * 6.5);
-		float m2 = fbm(p_roll * 11.0 + vec2(m1 * 1.4, -t * 0.4));
+		float spin = TIME * roll_speed;
+		float t = TIME * anim_speed;
+		vec3 pos = rotate_y(screen_n, spin);
+		vec3 s_off = vec3(seed * 3.7, seed * 6.1, seed * 2.9);
 
-		float edge_t = d / inner_r;
-		float center_blaze = (1.0 - smoothstep(0.0, 0.92, edge_t)) * 0.42;
-		float polar_glow = pow(abs(rel.y) / max(inner_r, 0.001), 2.0) * 0.22;
-		float lum = 0.32 + m1 * 0.26 + m2 * 0.20 + center_blaze + polar_glow + dith;
+		// Fast-churning superheated degenerate plasma
+		vec3 w_p = pos * (plasma_scale * 0.55) + s_off + vec3(0.0, t * 0.7, -t * 0.5);
+		float warp = fbm3d(w_p) - 0.5;
+		float plasma = fbm3d(pos * plasma_scale + vec3(warp * 1.4, -warp * 1.1, warp * 0.9) + s_off);
 
-		vec4 col = col_blue;
-		if (lum > 0.80) {
-			col = col_white;
-		} else if (lum > 0.60) {
-			col = col_ice;
-		} else if (lum > 0.44) {
-			col = col_sky;
+		// Glowing surface magnetic flux filaments converging toward the North & South poles
+		float lon = (abs(pos.x) + abs(pos.z) > 0.0001) ? atan(pos.z, pos.x) : 0.0;
+		float flux_wave = sin(lon * 6.0 + warp * 5.2 + pos.y * 2.2);
+		float flux_lines = pow(1.0 - abs(flux_wave), 4.5) * surface_flux_strength;
+
+		// Blazing polar magnetic hot-spots right where the relativistic jets erupt
+		float pole_dist = abs(screen_n.y);
+		float pole_cap = smoothstep(1.0 - pole_hotspot_size, 0.98, pole_dist);
+		float pole_flicker = 0.88 + 0.12 * sin(TIME * 9.5 + plasma * 6.0);
+
+		// Radiant white-blue limb glow characteristic of an ultra-hot neutron star
+		float limb = smoothstep(0.62, 0.08, z) * 0.22;
+		float val = plasma * 0.58 + flux_lines * 0.42 + pole_cap * 0.46 * pole_flicker + limb + dith;
+
+		vec4 col = col_trough;
+		if (val > 0.82) {
+			col = col_core;
+		} else if (val > 0.64) {
+			col = col_hot;
+		} else if (val > 0.46) {
+			col = col_mid;
+		} else if (val > 0.30) {
+			col = col_cool;
 		}
 		COLOR = col;
-	} else if (d <= star_radius) {
-		COLOR = outline_col;
 	} else {
-		// Soft pixel-dithered atmospheric glow hugging the star
-		float ht = clamp((d - star_radius) / max(halo_reach, 0.001), 0.0, 1.0);
-		float glow = (1.0 - ht) * (1.0 - ht) + dith;
-		if (glow < 0.16) {
-			discard;
-		}
-		COLOR = (glow > 0.48) ? halo_inner : halo_outer;
+		// Clean radiant white-cyan rim (no dark border)
+		COLOR = outline_col;
 	}
 }

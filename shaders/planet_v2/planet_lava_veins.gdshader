@@ -28,15 +28,15 @@ uniform bool should_dither = true;
 uniform float dither_strength : hint_range(0.0, 0.2) = 0.055;
 
 group_uniforms Lava_Pools_And_Rivers;
-uniform float pool_scale : hint_range(1.2, 6.0, 0.1) = 2.3;          // Size of rounded magma lakes
-uniform float pool_cutoff : hint_range(0.45, 0.78, 0.01) = 0.61;     // Higher = fewer, smaller pools
+uniform float pool_scale : hint_range(1.2, 6.0, 0.1) = 5.3;          // Size of rounded magma lakes
+uniform float pool_cutoff : hint_range(0.45, 0.78, 0.01) = 0.51;     // Higher = fewer, smaller pools
 uniform float vein_scale : hint_range(1.2, 6.0, 0.1) = 2.2;          // Winding scale of lava rivers
 uniform float vein_warp : hint_range(0.2, 2.2, 0.05) = 0.92;         // Curviness of river meanders
-uniform float vein_width : hint_range(0.04, 0.24, 0.005) = 0.115;    // Width of connecting rivers
-uniform float bank_bevel_depth : hint_range(0.0, 1.0, 0.02) = 0.54;  // Smooth 3D recessed shoreline relief
+uniform float vein_width : hint_range(0.04, 0.24, 0.005) = 0.07;    // Width of connecting rivers
+uniform float bank_bevel_depth : hint_range(0.0, 1.0, 0.02) = 0.94;  // Smooth 3D recessed shoreline relief
 uniform float crust_scale : hint_range(1.5, 10.0, 0.5) = 3.2;
-uniform float crust_smooth_relief : hint_range(0.0, 0.6, 0.02) = 0.22; // Gentle rolling basalt domes
-uniform float ember_rim_glow : hint_range(0.0, 0.5, 0.02) = 0.20;
+uniform float crust_smooth_relief : hint_range(0.0, 0.6, 0.02) = 0.0; // Gentle rolling basalt domes
+uniform float ember_rim_glow : hint_range(0.0, 0.5, 0.02) = 0.0;
 uniform int octaves : hint_range(1, 5) = 3;
 
 group_uniforms Palette_Crust;
@@ -128,9 +128,23 @@ float bayer_2x2(vec2 cell) {
 	return (c.x * 2.0 + c.y * 3.0 - 4.0 * c.x * c.y) * 0.25 - 0.375;
 }
 
-// Evaluates vec2(magma_sdf, smooth_crust_height) on the 3D sphere:
+// Overlapping radial kernels give the pool texture soft, circular contours.
+float round_noise(vec3 p) {
+	vec3 base = floor(p);
+	vec3 f = fract(p);
+	float value = 0.0;
+	for (int i = 0; i < 8; i++) {
+		vec3 corner = vec3(float(i & 1), float((i >> 1) & 1), float(i >> 2));
+		vec3 delta = f - corner;
+		float w = max(0.0, 1.0 - 1.57 * dot(delta, delta));
+		value += (hash13(base + corner) - 0.5) * w * w * w;
+	}
+	return value;
+}
+
+// Evaluates vec3(magma_sdf, smooth_crust_height, pool_s) on the 3D sphere:
 // magma_sdf > 0.0 => molten lava pools & rivers, magma_sdf <= 0.0 => smooth basalt crust
-vec2 eval_pools_and_rivers(vec3 pos, vec3 s_off) {
+vec3 eval_pools_and_rivers(vec3 pos, vec3 s_off) {
 	// Shared gentle 3D domain warp so rivers naturally feed into rounded lava pools
 	vec3 w_q = pos * 1.65 + s_off;
 	vec3 w_vec = vec3(
@@ -159,7 +173,7 @@ vec2 eval_pools_and_rivers(vec3 pos, vec3 s_off) {
 	// Smooth rolling obsidian domes on the solid crust
 	float crust_h = fbm3d_smooth(pos * crust_scale + s_off * 0.7, 3);
 
-	return vec2(magma_sdf, crust_h);
+	return vec3(magma_sdf, crust_h, pool_s);
 }
 
 void fragment() {
@@ -211,9 +225,9 @@ void fragment() {
 		float eps = 0.016;
 
 		vec3 s_off = vec3(seed * 3.9, seed * 5.7, seed * 2.5);
-		vec2 m0 = eval_pools_and_rivers(pos, s_off);
-		vec2 m1 = eval_pools_and_rivers(normalize(pos + t1 * eps), s_off);
-		vec2 m2 = eval_pools_and_rivers(normalize(pos + t2 * eps), s_off);
+		vec3 m0 = eval_pools_and_rivers(pos, s_off);
+		vec3 m1 = eval_pools_and_rivers(normalize(pos + t1 * eps), s_off);
+		vec3 m2 = eval_pools_and_rivers(normalize(pos + t2 * eps), s_off);
 
 		float magma_sdf = m0.x;
 		float crust_h = m0.y;
@@ -237,7 +251,7 @@ void fragment() {
 
 		vec4 final_col;
 		if (magma_sdf > shore_thresh) {
-			// Depth from smooth shoreline: rivers stay glowing orange-gold, wide pools burn white-hot at center
+			// Original shoreline and river heat.
 			float depth_in = clamp((magma_sdf - shore_thresh) / max(vein_width * 0.72, 0.02), 0.0, 1.45);
 
 			// Slow-drifting 3D magma convection ripples inside pools and rivers
@@ -257,6 +271,31 @@ void fragment() {
 				final_col = lava_mid;
 			} else {
 				final_col = lava_cool;
+			}
+
+			// Mask by the caldera alone so rivers keep their original heat.
+			float interior = floor(smoothstep(0.018, 0.048, m0.z) * 4.0 + 0.5) * 0.25;
+			if (interior > 0.0) {
+				// Estimate inward distance on the sphere from the same field as the banks.
+				// Limit the slope correction near flat centres and steep shorelines.
+				float slope = clamp(length(g_magma), 0.35, 2.7);
+				float inward = magma_sdf / mix(1.0, slope, 0.32);
+				float depth = smoothstep(0.020, 0.172, inward);
+
+				// Rounded noise grows away from the shore, following the planet's rotation.
+				vec3 q = SMOOTH_ROT * pos * 11.0 + s_off;
+				float mottling = round_noise(q) + 0.48 * round_noise(SMOOTH_ROT * q * 1.87);
+				float contour = inward + 0.030 * depth * mottling;
+				float wave = sin(62.0 * contour - 6.283185 * t_flow);
+				float warmth = 0.74 * exp(-13.0 * max(inward - 0.025, 0.0)) + 0.07;
+				warmth += depth * (0.72 * mottling + 0.11 * (conv - 0.4));
+				warmth += 0.077 * wave * (1.0 - abs(2.0 * depth - 1.0)) + dith * 0.45;
+
+				// Step the falloff through the existing palette to keep pixel-art bands.
+				float band = floor(clamp(warmth, 0.0, 1.0) * 6.0 + 0.5) / 6.0;
+				vec4 pool_col = mix(lava_cool, lava_mid, min(2.0 * band, 1.0));
+				pool_col = mix(pool_col, lava_hot, max(2.0 * band - 1.0, 0.0));
+				final_col = mix(final_col, pool_col, interior);
 			}
 		} else {
 			// Distance outside the lava shoreline for smooth rounded 3D bank bevels

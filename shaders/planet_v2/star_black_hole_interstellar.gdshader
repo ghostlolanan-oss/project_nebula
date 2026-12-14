@@ -2,81 +2,93 @@ shader_type canvas_item;
 render_mode blend_mix;
 
 // ============================================================================
-// Single-Layer Interstellar Monochrome Black Hole - Unified 3D Lensed Disk
-// Exact Schwarzschild null-geodesic raybending against ONE flat circular ring
-// (y = 0): the accretion disk wraps smoothly across the front of the black hole
-// and curves continuously over the top and bottom arches as one singular entity.
+// Planet V2 - True 3D Geodesic Interstellar Black Hole Shader (Classic White)
+// Single-pass 3D Schwarzschild null-geodesic raymarcher (Velocity Verlet):
+//   - Front equatorial disk passes cleanly in front of the opaque black shadow
+//   - Far side bends naturally into top & bottom gravitationally lensed arches
+//   - Anti-blink photon ring hugs the exact shadow boundary without flickering
+//   - Zero y=0 center-line seam, zero atan swirl seam, zero quad-edge clipping
 // ============================================================================
 
 group_uniforms Pixel_And_Shape;
-uniform float pixels : hint_range(32.0, 1024.0, 2.0) = 260.0;
-uniform float rotation : hint_range(0.0, 6.283185) = 0.22;
-uniform float seed : hint_range(1.0, 100.0) = 21.4;
-uniform float bh_radius : hint_range(0.10, 0.24, 0.005) = 0.145;
-uniform float outline_width_px : hint_range(1.0, 8.0, 0.5) = 2.5;
-uniform bool front_wraps_over_core = true; // true = front ribbon wraps across the horizon
+uniform float pixels : hint_range(32.0, 1024.0, 2.0) = 240.0;
+uniform float rotation : hint_range(0.0, 6.283185) = 0.14;
+uniform float seed : hint_range(1.0, 100.0) = 8.3;
+uniform float canvas_scale : hint_range(1.0, 2.0, 0.05) = 1.0;        // Expand > 1.0 for ultra-wide disks at 1:1 pixel size
+uniform float view_scale : hint_range(16.0, 32.0, 0.5) = 22.0;        // Higher = smaller core + more outer margin
 
-group_uniforms Gargantua_Disk;
-uniform float disk_speed : hint_range(-0.5, 0.5, 0.005) = 0.05;
-uniform float disk_outer_radius : hint_range(0.35, 0.495, 0.005) = 0.49;
-uniform float disk_tilt : hint_range(1.8, 6.0, 0.05) = 6;
-uniform float string_count : hint_range(3.0, 12.0, 0.5) = 3.0;
-uniform float string_sharpness : hint_range(1.2, 4.5, 0.1) = 2.3;
-uniform float min_line_width_px : hint_range(1.5, 6.0, 0.25) = 6;
-uniform float debris_amount : hint_range(0.0, 1.0, 0.05) = 0.45;
-uniform float disk_luminosity : hint_range(1.0, 2.5, 0.05) = 1.0; // Raise to 1.35+ with HDR 2D Glow
-uniform int octaves : hint_range(1, 4) = 3;
+group_uniforms Black_Hole_3D_Geometry;
+uniform float disk_tilt : hint_range(0.04, 0.55, 0.01) = 0.17;        // Viewing elevation above equatorial plane (rad)
+uniform float disk_inner_radius : hint_range(1.80, 3.40, 0.05) = 2.20;// Inner glowing edge (outside R_s = 1.0)
+uniform float disk_outer_radius : hint_range(5.50, 12.50, 0.1) = 9.40;// Outer disk reach (9.4 / 22.0 = 0.427 < 0.495)
+uniform float spin_speed : hint_range(-2.5, 2.5, 0.02) = 0.48;        // Orbital plasma swirl velocity
+uniform float spiral_tightness : hint_range(0.5, 5.0, 0.05) = 2.35;   // Fixed logarithmic spiral shear (never winds up)
+uniform float ring_density : hint_range(1.5, 6.0, 0.1) = 3.2;         // Concentric orbital filament lanes
+uniform float disk_turbulence : hint_range(0.0, 1.5, 0.05) = 0.72;    // Plasma streak breakup
+uniform float doppler_beaming : hint_range(0.0, 0.55, 0.02) = 0.24;   // Brightens approaching side, cools receding side
+uniform float photon_ring_width_px : hint_range(1.0, 3.5, 0.1) = 1.75;// Guaranteed anti-blink photon ring width
+uniform float outer_glow_strength : hint_range(0.0, 0.8, 0.02) = 0.28;// Subtle gravitational lensing halo
 uniform bool should_dither = true;
-uniform float dither_strength : hint_range(0.0, 0.15) = 0.055;
+uniform float dither_strength : hint_range(0.0, 0.14, 0.005) = 0.05;
 
-group_uniforms Palette_Monochrome;
-uniform vec4 col_void : source_color = vec4(0.012, 0.012, 0.018, 1.00);    // #030305 pitch-black shadow
-uniform vec4 mono_white : source_color = vec4(1.000, 1.000, 1.000, 1.00);  // #ffffff pure blazing white
-uniform vec4 mono_silver : source_color = vec4(0.925, 0.945, 0.976, 1.00); // #ecf1f9 ice silver
-uniform vec4 mono_mid : source_color = vec4(0.776, 0.808, 0.863, 0.98);    // #c6cedc bright mist grey
-uniform vec4 mono_dark : source_color = vec4(0.604, 0.643, 0.714, 0.94);   // #9aa4b6 light slate
-uniform vec4 mono_faint : source_color = vec4(0.443, 0.482, 0.557, 0.86);  // #717b8e soft outer sheen
-uniform vec4 mono_bg : source_color = vec4(0.314, 0.353, 0.427, 0.76);     // #505a6d high-luminosity silver base
+group_uniforms Palette_Interstellar_White;
+uniform vec4 horizon_col : source_color = vec4(0.000, 0.000, 0.000, 1.0); // #000000 opaque event horizon shadow
+uniform vec4 disk_core : source_color = vec4(1.000, 1.000, 1.000, 1.0);   // #ffffff blazing white core & photon ring
+uniform vec4 disk_hot : source_color = vec4(0.894, 0.937, 0.992, 1.0);    // #e4effd crisp ice-white plasma streak
+uniform vec4 disk_mid : source_color = vec4(0.620, 0.690, 0.800, 1.0);    // #9eb0cc luminous silver-slate band
+uniform vec4 disk_cool : source_color = vec4(0.329, 0.384, 0.486, 1.0);   // #54627c cool ash-blue mid outer stream
+uniform vec4 disk_outer : source_color = vec4(0.141, 0.169, 0.231, 1.0);  // #242b3b faint receding edge filament
 
-const float TWO_PI = 6.2831853;
-const float B_CRIT = 2.5980762; // Exact Schwarzschild critical impact parameter (3*sqrt(3)/2 * r_s)
+const float R_HORIZON = 1.04;
+const float B_CRIT = 2.598076; // Exact Schwarzschild shadow impact parameter (3*sqrt(3)/2)
+const float CAM_DIST = 20.0;
 
-float rand(vec2 p) {
-	return fract(sin(dot(p + vec2(seed * 1.51, seed * 2.33), vec2(127.1, 311.7))) * 43758.5453123);
+void vertex() {
+	vec2 tex_size = 1.0 / TEXTURE_PIXEL_SIZE;
+	VERTEX += (UV - vec2(0.5)) * tex_size * (canvas_scale - 1.0);
 }
 
-float value_noise(vec2 p) {
+vec2 rot2(vec2 v, float a) {
+	float c = cos(a);
+	float s = sin(a);
+	return mat2(vec2(c, -s), vec2(s, c)) * v;
+}
+
+vec3 rotate_x(vec3 v, float a) {
+	float s = sin(a);
+	float c = cos(a);
+	return vec3(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
+}
+
+float hash12(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float noise2d(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
 	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
 
-	float a = rand(i);
-	float b = rand(i + vec2(1.0, 0.0));
-	float c = rand(i + vec2(0.0, 1.0));
-	float d = rand(i + vec2(1.0, 1.0));
+	float a = hash12(i);
+	float b = hash12(i + vec2(1.0, 0.0));
+	float c = hash12(i + vec2(0.0, 1.0));
+	float d = hash12(i + vec2(1.0, 1.0));
 
 	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-float fbm(vec2 p) {
+float fbm2d(vec2 p) {
 	float val = 0.0;
-	float amp = 0.5;
-	mat2 rot = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
-	for (int i = 0; i < 4; i++) {
-		if (i >= octaves) break;
-		val += value_noise(p) * amp;
-		p = rot * p * 2.02 + vec2(14.1, 19.7);
-		amp *= 0.5;
+	float amp = 0.56;
+	mat2 r = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
+	for (int i = 0; i < 3; i++) {
+		val += noise2d(p) * amp;
+		p = r * p * 2.04 + vec2(11.7, 23.4);
+		amp *= 0.44;
 	}
 	return val;
-}
-
-vec2 rotate_uv(vec2 coord, float angle) {
-	coord -= 0.5;
-	float c = cos(angle);
-	float s = sin(angle);
-	coord = mat2(vec2(c, -s), vec2(s, c)) * coord;
-	return coord + 0.5;
 }
 
 float bayer_2x2(vec2 cell) {
@@ -84,209 +96,227 @@ float bayer_2x2(vec2 cell) {
 	return (c.x * 2.0 + c.y * 3.0 - 4.0 * c.x * c.y) * 0.25 - 0.375;
 }
 
-// Evaluates the single unified 3D equatorial Gargantua disk at a ray-plane crossing
-// Returns vec2(body_mask, luminance)
-vec2 eval_gargantua_hit(
-	vec3 hit, vec3 v_dir, float disk_r_in, float disk_r_out,
-	float world_scale, float px, float t
-) {
-	float r_hit = length(hit.xz);
-	if (r_hit <= disk_r_in || r_hit >= disk_r_out) {
+// Samples the 3D equatorial accretion disk at an exact y=0 plane intersection.
+// Uses two constant-speed sheared Cartesian frames -> zero atan seam & zero long-time windup.
+// Returns vec2(local_alpha, local_heat)
+vec2 sample_accretion_disk(vec3 hit_p, float t_now, vec2 s_off) {
+	float r = length(hit_p.xz);
+	if (r < disk_inner_radius || r > disk_outer_radius) {
 		return vec2(0.0);
 	}
 
-	float span = max(disk_r_out - disk_r_in, 0.25);
-	float radial_pos = clamp((r_hit - disk_r_in) / span, 0.0, 1.0);
-	float ang = atan(hit.z, hit.x);
+	float r_span = max(disk_outer_radius - disk_inner_radius, 0.5);
+	float r_t = clamp((r - disk_inner_radius) / r_span, 0.0, 1.0);
+	float spin_dir = (spin_speed >= 0.0) ? 1.0 : -1.0;
 
-	float inner_fade = smoothstep(disk_r_in, disk_r_in + min(0.42, span * 0.09), r_hit);
-	float outer_fade = smoothstep(disk_r_out, disk_r_out - max(0.85, span * 0.16), r_hit);
-	float body = inner_fade * outer_fade;
+	// Smooth inner ramp & feathered outer radial envelope (no hard circular edge clip)
+	float inner_env = smoothstep(0.0, 0.075, r_t);
+	float outer_env = smoothstep(1.0, 0.62, r_t);
+	float radial_env = inner_env * outer_env;
 
-	float z_frac = (hit.z * hit.z) / max(r_hit * r_hit, 0.001);
-	float sin_inc = clamp(abs(v_dir.y) / max(length(v_dir), 0.001), 0.20, 1.0);
-	float foreshorten = mix(1.0, 1.0 / sin_inc, z_frac);
-	float dnorm_px = (world_scale * px * foreshorten) / span;
+	// Dual differential Keplerian layers: inner layer orbits faster than outer layer
+	// Fixed log(r) spiral pitch guarantees crisp streaks even after hours of runtime
+	float log_r = log(max(r, 0.5));
+	float ang_fast = t_now * (spin_speed * 1.45) - spin_dir * spiral_tightness * log_r;
+	float ang_slow = t_now * (spin_speed * 0.62) - spin_dir * (spiral_tightness * 0.72) * log_r + 2.3;
 
-	float omega = 0.82 + (1.0 - radial_pos) * 1.65;
-	float sa = ang + t * TWO_PI * omega;
+	vec2 dir_xz = hit_p.xz / max(r, 0.0001);
+	vec2 p_fast = rot2(dir_xz, ang_fast);
+	vec2 p_slow = rot2(dir_xz, ang_slow);
 
-	vec2 dir1 = vec2(cos(sa), sin(sa));
-	vec2 dir2 = vec2(cos(sa * 2.0), sin(sa * 2.0));
-	float warp = fbm(dir1 * 1.80 + vec2(radial_pos * 3.6, -t * 0.60));
+	// Seamless orbital streak noise (evaluated on unit circle + radial coord = zero atan cut)
+	float streak_fast = fbm2d(p_fast * 2.15 + vec2(r * 0.42, -r * 0.28) + s_off);
+	float streak_slow = fbm2d(p_slow * 2.65 + vec2(-r * 0.35, r * 0.48) + s_off + vec2(17.3, 9.1));
+	float speed_mix = smoothstep(0.10, 0.85, r_t);
+	float streak = mix(streak_fast, streak_slow, speed_mix);
 
-	// Primary silky light strings
-	float freq_a = string_count;
-	float cyc_a = radial_pos * freq_a - sa / TWO_PI + warp * 0.46;
-	float dcyc_px_a = max(freq_a * dnorm_px, 0.002);
-	float dist_px_a = abs(fract(cyc_a) - 0.5) / dcyc_px_a;
-	float hw_px_a = max((0.48 / max(string_sharpness, 1.0)) / dcyc_px_a, min_line_width_px * 0.56);
-	float strands_a = smoothstep(hw_px_a * 1.15, hw_px_a * 0.15, dist_px_a);
+	// Sharp concentric orbital plasma lanes bent gently by turbulence
+	float warp_r = (streak - 0.5) * disk_turbulence * 1.45;
+	float lane_a = 0.5 + 0.5 * sin((r * ring_density + warp_r * 2.2) * 2.4 + seed * 1.3);
+	float lane_b = 0.5 + 0.5 * sin((r * ring_density * 1.95 - warp_r * 2.8) * 2.4 + 1.9);
 
-	// Secondary interleaved strings floored above min_line_width_px
-	float freq_b = string_count * 1.50;
-	float cyc_b = radial_pos * freq_b - (2.0 * sa) / TWO_PI - warp * 0.34 + 0.37;
-	float dcyc_px_b = max(freq_b * dnorm_px, 0.002);
-	float dist_px_b = abs(fract(cyc_b) - 0.5) / dcyc_px_b;
-	float hw_px_b = max((0.42 / max(string_sharpness, 1.0)) / dcyc_px_b, min_line_width_px * 0.50);
-	float strands_b = smoothstep(hw_px_b * 1.15, hw_px_b * 0.15, dist_px_b);
+	float filaments = mix(0.45, 1.0, pow(lane_a, 1.35) * 0.68 + pow(lane_b, 1.70) * 0.46);
+	float density = radial_env * filaments * mix(0.65, 1.25, streak);
 
-	float arc_len_a = smoothstep(0.18, 0.72, fbm(dir1 * 1.40 + vec2(radial_pos * 5.6, 3.3)));
-	float arc_len_b = smoothstep(0.24, 0.76, fbm(dir2 * 1.30 + vec2(radial_pos * 8.2, -2.9)));
+	// Thermal profile: incandescent inner ISCO edge cooling smoothly outward
+	float inner_heat = pow(1.0 - r_t, 1.25);
 
-	// Stretched silver debris streaks
-	vec2 deb_dir = vec2(cos(sa * 2.0), sin(sa * 2.0));
-	float deb_raw = value_noise(deb_dir * 2.1 + vec2(radial_pos * 13.0 + warp * 1.9, t * 0.85));
-	float debris = smoothstep(0.68, 0.91, deb_raw) * debris_amount;
+	// Relativistic Doppler beaming: approaching side (-x for +spin_speed) beams brighter
+	float doppler = clamp((-hit_p.x / max(r, 0.001)) * spin_dir, -1.0, 1.0);
+	float beam = 1.0 + doppler * doppler_beaming * (1.0 - r_t * 0.40);
 
-	float inner_glue = smoothstep(0.24, 0.0, radial_pos) * 0.44;
-	float strings = clamp(
-		inner_glue
-		+ max(strands_a * (0.32 + 0.88 * arc_len_a), strands_b * (0.26 + 0.84 * arc_len_b)) * 0.90
-		+ debris * 0.42,
-		0.0,
-		1.25
-	);
+	float heat = (inner_heat * 0.72 + filaments * 0.36 + (streak - 0.5) * 0.22) * beam;
+	float alpha = clamp(smoothstep(0.06, 0.58, density) * (0.45 + 0.55 * inner_env), 0.0, 0.96);
 
-	// Relativistic Doppler beaming (approaching left side burns pure white)
-	float doppler = clamp((-hit.x / max(r_hit, 0.1)) * (1.0 - radial_pos * 0.25) * 0.20, -0.12, 0.20);
-
-	float lum = body * (1.0 - radial_pos * 0.38) * (0.34 + 0.86 * strings) + doppler * body;
-	return vec2(body, lum);
-}
-
-vec4 mono_gradient_color(float lum) {
-	if (lum > 0.74) {
-		return mono_white;
-	} else if (lum > 0.56) {
-		return mono_silver;
-	} else if (lum > 0.40) {
-		return mono_mid;
-	} else if (lum > 0.27) {
-		return mono_dark;
-	} else if (lum > 0.18) {
-		return mono_faint;
-	}
-	return mono_bg;
+	return vec2(alpha, clamp(heat, 0.0, 1.35));
 }
 
 void fragment() {
-	vec2 cell = floor(UV * pixels);
-	vec2 uv = (cell + 0.5) / pixels;
-	vec2 uv_rot = rotate_uv(uv, rotation);
+	float eff_pixels = max(round(pixels * canvas_scale * 0.5) * 2.0, 32.0);
+	vec2 cell = floor(UV * eff_pixels);
+	vec2 uv = (cell + 0.5) / eff_pixels;
 
-	vec2 rel = uv_rot - vec2(0.5);
-	float d = length(rel);
-	if (d > 0.495) {
+	// Flip Y so +Y is screen-up; front disk dips slightly below center, tall lensed arch rises above
+	vec2 rel_screen = vec2(uv.x - 0.5, -(uv.y - 0.5)) * canvas_scale;
+	vec2 rel = rot2(rel_screen, rotation);
+
+	// Soft quad-edge guard ensures zero hard square clipping even if disk_outer_radius is pushed high
+	float edge_box = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+	if (edge_box > 0.495) {
 		discard;
 	}
+	float quad_fade = smoothstep(0.495, 0.445, edge_box);
 
-	float px = 1.0 / pixels;
-	float outline_r = outline_width_px / pixels;
-	float photon_outer = bh_radius + outline_r;
 	float dith = should_dither ? bayer_2x2(cell) * dither_strength : 0.0;
-	float t = TIME * disk_speed;
+	vec2 s_off = vec2(seed * 3.7, seed * 6.1);
 
-	float world_scale = B_CRIT / max(bh_radius, 0.02);
-	float disk_r_in = 1.72;
-	float disk_r_out = max(disk_outer_radius * world_scale - 0.55, disk_r_in + 1.2);
-	float r_bound = max(disk_r_out + 2.2, 12.0);
+	// Construct 3D perspective camera ray tilted above the equatorial accretion disk (y = 0)
+	vec3 ro_cam = vec3(0.0, 0.0, CAM_DIST);
+	vec3 rd_cam = normalize(vec3(rel * view_scale, -CAM_DIST));
 
-	float b = d * world_scale;
-	if (b >= r_bound) {
-		discard;
-	}
+	vec3 p = rotate_x(ro_cam, -disk_tilt);
+	vec3 v = rotate_x(rd_cam, -disk_tilt);
 
-	float sin_tilt = clamp(0.75 / max(disk_tilt, 1.0), 0.10, 0.55);
-	float cos_tilt = sqrt(max(0.0, 1.0 - sin_tilt * sin_tilt));
-
-	vec3 cam_fwd = vec3(0.0, -sin_tilt, -cos_tilt);
-	vec3 cam_right = vec3(1.0, 0.0, 0.0);
-	vec3 cam_up = vec3(0.0, cos_tilt, -sin_tilt);
-
-	float z_entry = sqrt(max(0.0, r_bound * r_bound - b * b));
-	vec3 p = (rel.x * world_scale) * cam_right + (-rel.y * world_scale) * cam_up - z_entry * cam_fwd;
-	vec3 v = cam_fwd;
-
+	// Conserved specific angular momentum h^2 = |p x v|^2 for exact Schwarzschild null geodesics
 	vec3 h_vec = cross(p, v);
 	float h2 = dot(h_vec, h_vec);
+	float impact_b = sqrt(max(h2, 0.0));
 
-	float r2 = dot(p, p);
-	float r = sqrt(r2);
-	vec3 acc = -1.5 * h2 * p / (r2 * r2 * r);
+	float escape_r = max(CAM_DIST + 2.0, disk_outer_radius * 1.45);
+	float min_r = length(p);
+	bool hit_horizon = false;
 
-	float front_body = 0.0;
-	float front_lum = 0.0;
-	float back_body = 0.0;
-	float back_lum = 0.0;
+	// Front-to-back transmittance accumulator (handles front bar, lensed arches & secondary ring)
+	float trans = 1.0;
+	float heat_accum = 0.0;
+	float weight_accum = 0.0;
+	float min_disk_gap = 100.0;
 
-	// Velocity-Verlet geodesic raymarch against the single equatorial disk (y = 0)
-	for (int i = 0; i < 52; i++) {
-		float v_len = max(length(v), 1.0);
-		float dt = clamp(r * 0.17 / v_len, 0.045, 0.65);
+	const int MAX_STEPS = 88;
+	for (int i = 0; i < MAX_STEPS; i++) {
+		float r2 = dot(p, p);
+		float r = sqrt(max(r2, 0.0001));
+		min_r = min(min_r, r);
 
-		vec3 prev_p = p;
-		p = p + v * dt + 0.5 * acc * (dt * dt);
+		if (r <= R_HORIZON) {
+			hit_horizon = true;
+			break;
+		}
+		if (r > escape_r && dot(p, v) > 0.0) {
+			break;
+		}
 
-		if ((prev_p.y > 0.0 && p.y <= 0.0) || (prev_p.y < 0.0 && p.y >= 0.0)) {
-			float denom = prev_p.y - p.y;
-			float frac = (abs(denom) > 0.00001) ? clamp(prev_p.y / denom, 0.0, 1.0) : 0.5;
-			vec3 hit = mix(prev_p, p, frac);
-			vec2 res = eval_gargantua_hit(hit, v, disk_r_in, disk_r_out, world_scale, px, t);
+		// Adaptive step: tiny near the photon sphere (r ~ 1.5), large in far flat space
+		float dt = clamp(r * 0.082, 0.045, 0.85);
+		// Tighten step slightly right near the equatorial plane for ultra-clean intersection accuracy
+		if (r < disk_outer_radius * 1.15 && abs(p.y) < 1.2) {
+			dt = min(dt, max(0.045, abs(p.y) * 0.65 + 0.06));
+		}
 
-			if (res.x > 0.001) {
-				if (dot(hit, cam_fwd) < 0.0) {
-					if (res.x > front_body) {
-						front_body = res.x;
-						front_lum = res.y;
-					}
-				} else {
-					if (res.x > back_body) {
-						back_body = res.x;
-						back_lum = res.y;
+		// Symplectic 2nd-order Velocity Verlet step for exact GR geodesic: a = -1.5 * h^2 * p / r^5
+		vec3 acc = (-1.5 * h2 / (r2 * r2 * r)) * p;
+		vec3 v_half = v + (0.5 * dt) * acc;
+		vec3 p_next = p + dt * v_half;
+
+		// Exact zero-seam equatorial plane crossing: (p.y > 0) != (p_next.y > 0) triggers ONCE even at y == 0
+		if ((p.y > 0.0) != (p_next.y > 0.0)) {
+			float denom = p.y - p_next.y;
+			float t_c = (abs(denom) > 1e-6) ? clamp(p.y / denom, 0.0, 1.0) : 0.5;
+			vec3 hit_p = mix(p, p_next, t_c);
+			float r_hit = length(hit_p);
+
+			if (r_hit > R_HORIZON && r_hit >= disk_inner_radius && r_hit <= disk_outer_radius) {
+				vec2 d_samp = sample_accretion_disk(hit_p, TIME, s_off);
+				if (d_samp.x > 0.01) {
+					float contrib = trans * d_samp.x;
+					heat_accum += contrib * d_samp.y;
+					weight_accum += contrib;
+					trans *= (1.0 - d_samp.x);
+					if (trans < 0.025) {
+						break;
 					}
 				}
 			}
 		}
 
-		r2 = dot(p, p);
-		if (r2 < 1.04) {
+		// Track closest graze over the disk annulus for a soft, banding-free 3D atmospheric sheen
+		if (r > disk_inner_radius * 0.92 && r < disk_outer_radius * 1.02) {
+			min_disk_gap = min(min_disk_gap, abs(p.y));
+		}
+
+		float r2_n = dot(p_next, p_next);
+		float r_n = sqrt(max(r2_n, 0.0001));
+		if (r_n <= R_HORIZON) {
+			hit_horizon = true;
+			min_r = min(min_r, r_n);
 			break;
 		}
 
-		r = sqrt(r2);
-		vec3 next_acc = -1.5 * h2 * p / (r2 * r2 * r);
-		v = v + 0.5 * (acc + next_acc) * dt;
-		acc = next_acc;
+		vec3 acc_n = (-1.5 * h2 / (r2_n * r2_n * r_n)) * p_next;
+		v = v_half + (0.5 * dt) * acc_n;
+		p = p_next;
 
-		if (r > r_bound && dot(p, v) > 0.0) {
-			break;
+		// Rays trapped orbiting the photon sphere at MAX_STEPS belong to the capture boundary
+		if (i == MAX_STEPS - 1 && r_n < 1.85) {
+			hit_horizon = true;
 		}
 	}
 
-	bool front_visible = front_wraps_over_core && (front_body + dith * 0.70 >= 0.16);
+	// Anti-blink relativistic photon ring hugging the exact outside of the black hole shadow
+	// Attenuated by remaining `trans` so the front equatorial disk naturally passes IN FRONT of it
+	float world_px = view_scale / max(pixels, 32.0);
+	float spin_dir = (spin_speed >= 0.0) ? 1.0 : -1.0;
+	float rim_doppler = 1.0 + clamp((-rel.x / max(length(rel), 0.001)) * spin_dir, -1.0, 1.0) * (doppler_beaming * 0.65);
 
-	// Front-to-back 3D compositing: Near Disk -> Event Horizon & Photon Ring -> Far Lensed Disk
-	if (d <= photon_outer) {
-		if (front_visible) {
-			vec4 col = mono_gradient_color(clamp(front_lum + dith, 0.0, 1.0));
-			COLOR = vec4(col.rgb * disk_luminosity, col.a);
-		} else if (d <= bh_radius) {
-			COLOR = col_void;
-		} else {
-			COLOR = mono_white;
-		}
+	float photon_ring = 0.0;
+	if (!hit_horizon) {
+		float b_dist_px = max(0.0, impact_b - B_CRIT) / max(world_px, 0.001);
+		float ring_core = 1.0 - smoothstep(0.0, photon_ring_width_px, b_dist_px);
+		float ring_halo = exp(-b_dist_px / max(photon_ring_width_px * 2.6, 1.5)) * 0.42;
+		float graze_boost = smoothstep(2.05, 1.52, min_r);
+		photon_ring = clamp(max(ring_core, ring_halo * graze_boost) * rim_doppler, 0.0, 1.0);
+	}
+
+	// Subtle 3D volumetric atmospheric glow right around the lensed disk & shadow
+	float soft_skin = exp(-min_disk_gap * 2.6) * outer_glow_strength * 0.45 * quad_fade;
+	float halo_aura = (!hit_horizon)
+		? exp(-max(0.0, impact_b - B_CRIT) / 2.2) * outer_glow_strength * 0.55 * quad_fade
+		: 0.0;
+
+	// Combine front-to-back disk light + behind-disk photon ring + soft lensing halo
+	float disk_alpha = (1.0 - trans) * quad_fade;
+	float avg_heat = (weight_accum > 0.0001) ? (heat_accum / weight_accum) : 0.0;
+
+	float back_ring = photon_ring * trans * quad_fade;
+	float total_light = max(avg_heat * clamp(disk_alpha * 1.35, 0.0, 1.0), back_ring * 1.15);
+	total_light = max(total_light, (soft_skin + halo_aura) * trans);
+
+	// Quantize luminous plasma into crisp 5-band Interstellar white-silver pixel art
+	float q_val = total_light + dith;
+	vec3 plasma_rgb = disk_outer.rgb;
+	if (q_val > 0.86) {
+		plasma_rgb = disk_core.rgb;
+	} else if (q_val > 0.64) {
+		plasma_rgb = disk_hot.rgb;
+	} else if (q_val > 0.42) {
+		plasma_rgb = disk_mid.rgb;
+	} else if (q_val > 0.22) {
+		plasma_rgb = disk_cool.rgb;
+	}
+
+	if (hit_horizon) {
+		// Event horizon is ALWAYS 100% opaque pitch black; front disk composites cleanly over it
+		float front_vis = smoothstep(0.08, 0.28, disk_alpha + dith * 0.65);
+		vec3 final_rgb = mix(horizon_col.rgb, plasma_rgb, front_vis);
+		COLOR = vec4(final_rgb, 1.0);
 	} else {
-		float combined_body = max(front_body, back_body);
-		if (combined_body + dith * 0.70 < 0.16) {
+		// Outside the shadow: crisp pixel-art cutoff over transparent space (zero muddy edge halo)
+		float final_a = clamp(max(disk_alpha, max(back_ring, (soft_skin + halo_aura) * trans)), 0.0, 1.0);
+		if (final_a + dith * 0.65 < 0.14) {
 			discard;
 		}
-
-		float combined_lum = (back_body > 0.001)
-			? mix(back_lum, max(front_lum, back_lum * 0.45), smoothstep(0.14, 0.55, front_body))
-			: front_lum;
-
-		vec4 col = mono_gradient_color(clamp(combined_lum + dith, 0.0, 1.0));
-		COLOR = vec4(col.rgb * disk_luminosity, col.a);
+		// Keep outer wisps cleanly quantized in alpha as well so pixel silhouettes stay razor sharp
+		float out_alpha = (final_a > 0.42) ? 1.0 : smoothstep(0.12, 0.44, final_a);
+		COLOR = vec4(plasma_rgb, out_alpha);
 	}
 }

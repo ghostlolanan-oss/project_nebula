@@ -33,10 +33,10 @@ uniform float bolt_jaggedness : hint_range(0.2, 2.2, 0.05) = 0.95;
 uniform float vein_width : hint_range(0.02, 0.16, 0.004) = 0.072;
 uniform float min_line_width_px : hint_range(1.0, 5.0, 0.25) = 1.85; // Prevents 0.5-1px blinking cracks
 uniform float branch_reach : hint_range(0.2, 1.2, 0.05) = 0.80;
-uniform float cliff_bevel_depth : hint_range(0.0, 1.0, 0.02) = 0.62;  // Steep 3D chasm walls
+uniform float cliff_bevel_depth : hint_range(0.0, 1.0, 0.02) = 0.1;  // Steep 3D chasm walls
 uniform float crust_scale : hint_range(2.0, 14.0, 0.5) = 4.6;
-uniform float crust_ruggedness : hint_range(0.0, 1.0, 0.02) = 0.48;  // Craggy basalt relief
-uniform float ember_rim_glow : hint_range(0.0, 0.5, 0.02) = 0.22;    // Warm glow on carved chasm lips
+uniform float crust_ruggedness : hint_range(0.0, 1.0, 0.02) = 0.88;  // Craggy basalt relief
+uniform float ember_rim_glow : hint_range(0.0, 0.5, 0.02) = 0.02;    // Warm glow on carved chasm lips
 uniform int octaves : hint_range(1, 4) = 3;
 
 group_uniforms Palette_Crust;
