@@ -34,8 +34,8 @@ func _register_sectors_with_background(sectors: Array) -> void:
 const ASTEROID_SCENE = preload("res://asteroid.tscn")
 const CELESTIAL_BODY_SCENE = preload("res://scenes/celestial_body.tscn")
 const MARKER_BODY := {
-	"yellow_star_system": "yellow_star",
 	"red_dwarf_system": "red_dwarf",
+	"brown_dwarf_system": "brown_dwarf",
 	"neutron_star_system": "neutron_star",
 	"black_hole_system": "black_hole",
 	"jump_gate": "jump_gate",
@@ -78,6 +78,12 @@ const GALAXY_MARKER_SIZE: float = 6000.0
 @export var star_light_close_boost: float = 0.75
 @export var star_light_height: float = 160.0
 
+@export_group("Planet Area Tinting")
+@export var planet_tinting_enabled: bool = true
+@export_range(0.0, 2.0, 0.05) var planet_tint_intensity: float = 1.0
+@export_range(0.5, 4.0, 0.05) var planet_tint_range_scale: float = 1.0
+@export_range(0.0, 0.20, 0.005) var screen_atmosphere_wash: float = 0.045 # Set to 0.0 for ship-only tinting
+
 @export_group("Enemy Spawning")
 @export var sickle_raider_scene: PackedScene = preload("res://scenes/ships/SickleRaider.tscn")
 @export var raider_spawn_interval: float = 120.0 # 2 minutes
@@ -102,6 +108,7 @@ var _zoom_index: int = 0
 var _star_light: PointLight2D
 var _active_star_pos: Vector2 = Vector2.ZERO
 var _active_star_type: String = "yellow_star_system"
+var _atmos_wash_rect: ColorRect = null
 
 # Dedicated parallax background layer for host stars (sits behind planets, in front of starfields)
 var _host_star_layer: CanvasLayer = null
@@ -141,6 +148,7 @@ func _ready() -> void:
 	_setup_space_background()
 	_setup_host_star_layer()
 	_setup_star_light()
+	_setup_atmosphere_wash()
 	_resolve_asteroid_cluster_scene()
 	_update_streaming()
 	_update_background_host_stars()
@@ -173,6 +181,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	_world_elapsed_time += delta
 	_update_star_light()
+	_update_planet_tinting(delta)
 	_update_background_host_stars()
 
 	streaming_timer += delta
@@ -413,7 +422,7 @@ func _apply_zoom() -> void:
 
 func _find_start_position() -> Vector2:
 	for record in system_records:
-		if record["type"] != "yellow_star_system" and record["type"] != "red_dwarf_system":
+		if record["type"] != "red_dwarf_system" and record["type"] != "brown_dwarf_system":
 			continue
 
 		var sys_pos: Vector2 = record["world_pos"]
@@ -426,16 +435,17 @@ func _find_start_position() -> Vector2:
 		# Find an existing habitable planet, or convert the first planet into the populated homeworld
 		var home_idx := -1
 		for i in range(1, bodies.size()):
-			if str(bodies[i]["type"]) == "earth_like":
+			var t_str: String = str(bodies[i]["type"])
+			if t_str == "earth" or t_str == "purple_earth":
 				home_idx = i
 				break
 		if home_idx == -1:
 			for i in range(1, bodies.size()):
 				if str(bodies[i]["class"]) == "planet":
 					home_idx = i
-					bodies[i]["type"] = "earth_like"
-					bodies[i]["size_px"] = UniverseGenerator.get_body_world_diameter("earth_like")
-					bodies[i]["render_config"] = UniverseGenerator.get_body_render_config("earth_like")
+					bodies[i]["type"] = "earth"
+					bodies[i]["size_px"] = UniverseGenerator.get_body_world_diameter("earth")
+					bodies[i]["render_config"] = UniverseGenerator.get_body_render_config("earth")
 					bodies[i]["has_ring"] = false
 					break
 
@@ -521,16 +531,40 @@ func _get_marker_texture(system_type: String) -> Texture2D:
 # SYSTEM DATA CACHE
 # --------------------------------------------------
 
+func _get_local_sector_polygon(record: Dictionary) -> PackedVector2Array:
+	var world_poly: PackedVector2Array = record.get("sector_polygon", PackedVector2Array())
+	if world_poly.size() < 3:
+		return PackedVector2Array()
+	var origin: Vector2 = record["world_pos"]
+	var local_poly := PackedVector2Array()
+	local_poly.resize(world_poly.size())
+	for i in range(world_poly.size()):
+		local_poly[i] = world_poly[i] - origin
+	return local_poly
+
+
+func _get_sector_outer_radius(record: Dictionary) -> float:
+	if record.has("_outer_radius"):
+		return float(record["_outer_radius"])
+	var world_poly: PackedVector2Array = record.get("sector_polygon", PackedVector2Array())
+	var origin: Vector2 = record["world_pos"]
+	var max_r_sq: float = UniverseGenerator.SYSTEM_RADIUS * UniverseGenerator.SYSTEM_RADIUS
+	for v in world_poly:
+		max_r_sq = maxf(max_r_sq, origin.distance_squared_to(v))
+	var outer_r: float = sqrt(max_r_sq)
+	record["_outer_radius"] = outer_r
+	return outer_r
+
+
 func _get_system_data(record: Dictionary) -> Dictionary:
 	var system_seed: int = record["system_seed"]
-
 	if not system_cache.has(system_seed):
 		system_cache[system_seed] = UniverseGenerator.generate_system_data(
 			system_seed,
-			record["type"]
+			record["type"],
+			_get_local_sector_polygon(record)
 		)
 		_trim_system_cache()
-
 	return system_cache[system_seed]
 
 
@@ -565,14 +599,11 @@ func _update_streaming() -> void:
 	var load_radius := _stream_radius()
 	var unload_radius := load_radius * unload_margin
 
-	var sys_unload_limit := UniverseGenerator.SYSTEM_RADIUS + unload_radius
-	var sys_unload_limit_sq := sys_unload_limit * sys_unload_limit
-
 	for record in system_records:
 		var system_seed: int = record["system_seed"]
 		var sys_pos: Vector2 = record["world_pos"]
-
-		if player_pos.distance_squared_to(sys_pos) > sys_unload_limit_sq:
+		var sys_unload_limit := _get_sector_outer_radius(record) + unload_radius
+		if player_pos.distance_squared_to(sys_pos) > sys_unload_limit * sys_unload_limit:
 			if live_bodies.has(system_seed) or live_clusters.has(system_seed) or _has_lingering_bg_in_system(system_seed):
 				_release_system(system_seed)
 			continue
@@ -654,10 +685,11 @@ func _spawn_body(record: Dictionary, body: Dictionary, local_pos: Vector2) -> vo
 	var system_seed: int = record["system_seed"]
 	var root := _get_system_root(record)
 
-	var body_type: String = body["type"]
-	var size: float = UniverseGenerator.get_body_world_diameter(body_type)
+	var body_type: String = str(body["type"])
+	var size_type: String = "moon" if str(body.get("class", "")) == "moon" else body_type
+	var size: float = UniverseGenerator.get_body_world_diameter(size_type)
 	body["size_px"] = size
-	body["render_config"] = UniverseGenerator.get_body_render_config(body_type)
+	body["render_config"] = UniverseGenerator.get_body_render_config(size_type)
 
 	var body_node := Node2D.new()
 	body_node.name = "%s_%d" % [body_type, int(body["seed"])]
@@ -757,15 +789,19 @@ func _spawn_asteroid_cluster(record: Dictionary, cluster_data: Dictionary) -> vo
 		cluster = AsteroidCluster.new()
 
 	var c_seed: int = int(cluster_data["seed"])
-	var c_radius: float = float(cluster_data.get("radius", 750.0))
+	var c_radius: float = float(cluster_data.get("radius", UniverseGenerator.PLANET_CLUSTER_RADIUS))
 	var parent_body: int = int(cluster_data.get("parent_body", -1))
+	var c_zone: String = str(cluster_data.get("zone", "goldilocks"))
+	var c_planet_type: String = str(cluster_data.get("planet_type", ""))
+	var c_star_type: String = str(cluster_data.get("star_type", record.get("star_type", "red_dwarf")))
+	var is_void: bool = bool(cluster_data.get("is_void_cluster", parent_body < 0 or c_zone == "void"))
 	var world_pos: Vector2 = (record["world_pos"] as Vector2) + (cluster_data["pos"] as Vector2)
 
 	cluster.name = "AsteroidCluster_%d" % c_id
 	cluster.position = cluster_data["pos"]
-	cluster.configure(c_seed, record["world_pos"], c_radius)
+	cluster.configure(c_seed, record["world_pos"], c_radius, c_zone, c_planet_type, c_star_type, is_void)
 	cluster.cluster_depleted.connect(
-		_on_cluster_depleted.bind(system_seed, c_id, parent_body, world_pos, c_radius)
+		_on_cluster_depleted.bind(system_seed, c_id, parent_body, is_void, world_pos, c_radius)
 	)
 
 	root.add_child(cluster)
@@ -789,6 +825,7 @@ func _on_cluster_depleted(
 	system_seed: int,
 	c_id: int,
 	parent_body: int,
+	is_void: bool,
 	world_pos: Vector2,
 	c_radius: float
 ) -> void:
@@ -801,7 +838,7 @@ func _on_cluster_depleted(
 				active.remove_at(i)
 				break
 
-	# 2. Move the live node to lingering_bg_clusters so background asteroids stay until player leaves
+	# 2. Keep background decor alive until player leaves unload range
 	if live_clusters.has(system_seed):
 		(live_clusters[system_seed] as Dictionary).erase(c_id)
 
@@ -813,11 +850,12 @@ func _on_cluster_depleted(
 			"radius": c_radius,
 		})
 
-	# 3. Schedule a new random cluster respawn around the same planet in 10 minutes
-	if parent_body >= 0:
+	# 3. Schedule a respawn in 10 minutes (either around the same planet or in the Void)
+	if is_void or parent_body >= 0:
 		_cluster_respawn_queue.append({
 			"system_seed": system_seed,
 			"parent_body": parent_body,
+			"is_void": is_void,
 			"ready_at": _world_elapsed_time + cluster_respawn_time,
 		})
 
@@ -835,35 +873,83 @@ func _process_cluster_respawns() -> void:
 
 		var system_seed: int = int(job["system_seed"])
 		var parent_body: int = int(job["parent_body"])
+		var is_void: bool = bool(job.get("is_void", parent_body < 0))
 		var record := _find_system_record(system_seed)
 		if record.is_empty():
 			continue
 
 		var data := _get_system_data(record)
 		var bodies: Array = data.get("bodies", [])
-		if parent_body < 0 or parent_body >= bodies.size():
-			continue
-
-		var planet_body: Dictionary = bodies[parent_body]
-		var max_for_planet: int = clampi(int(planet_body.get("max_asteroid_clusters", 4)), 2, 4)
 		var active_clusters: Array = _get_active_system_clusters(record)
+		var local_poly: PackedVector2Array = _get_local_sector_polygon(record)
+		var star_type: String = str(data.get("star_type", record.get("star_type", "red_dwarf")))
+		var sys_type: String = str(record["type"])
 
-		var current_for_planet := 0
-		for c in active_clusters:
-			if int(c.get("parent_body", -1)) == parent_body:
-				current_for_planet += 1
+		if is_void:
+			var void_cap: int = clampi(
+				int(data.get("void_cluster_target", UniverseGenerator.VOID_CLUSTER_MAX_COUNT)),
+				UniverseGenerator.VOID_CLUSTER_MIN_COUNT,
+				UniverseGenerator.VOID_CLUSTER_MAX_COUNT
+			)
+			var current_void: int = 0
+			for c in active_clusters:
+				if bool((c as Dictionary).get("is_void_cluster", false)):
+					current_void += 1
+			if current_void >= void_cap:
+				continue
 
-		if current_for_planet >= max_for_planet:
-			continue
+			_next_cluster_id += 1
+			var zones_dict: Dictionary = data.get("zones", {})
+			var void_start: float = float(zones_dict.get("void_start", UniverseGenerator.ZONE_VOID_MIN))
+			var new_void := UniverseGenerator.create_random_void_cluster(
+				system_seed,
+				void_start,
+				bodies,
+				active_clusters,
+				_next_cluster_id,
+				star_type,
+				sys_type,
+				local_poly
+			)
+			if not new_void.is_empty():
+				active_clusters.append(new_void)
+		else:
+			if parent_body < 0 or parent_body >= bodies.size():
+				continue
+			var planet_body: Dictionary = bodies[parent_body]
+			var max_for_planet: int = int(planet_body.get("max_asteroid_clusters", 0))
+			if max_for_planet <= 0:
+				continue
 
-		_next_cluster_id += 1
-		var new_cluster := UniverseGenerator.create_random_planet_cluster(
-			system_seed,
-			planet_body,
-			active_clusters,
-			_next_cluster_id
-		)
-		active_clusters.append(new_cluster)
+			var current_for_planet: int = 0
+			for c in active_clusters:
+				if int((c as Dictionary).get("parent_body", -1)) == parent_body:
+					current_for_planet += 1
+			if current_for_planet >= max_for_planet:
+				continue
+
+			if str(planet_body.get("zone", "")) == "goldilocks":
+				var current_goldilocks: int = 0
+				for c in active_clusters:
+					var cd: Dictionary = c
+					if not bool(cd.get("is_void_cluster", false)) and str(cd.get("zone", "")) == "goldilocks":
+						current_goldilocks += 1
+				if current_goldilocks >= UniverseGenerator.GOLDILOCKS_ZONE_MAX_CLUSTERS:
+					continue
+
+			_next_cluster_id += 1
+			var new_cluster := UniverseGenerator.create_random_planet_cluster(
+				system_seed,
+				planet_body,
+				active_clusters,
+				_next_cluster_id,
+				bodies,
+				star_type,
+				sys_type,
+				local_poly
+			)
+			if not new_cluster.is_empty():
+				active_clusters.append(new_cluster)
 
 
 func _despawn_body(system_seed: int, index: int) -> void:
@@ -933,7 +1019,7 @@ func get_radar_data(
 				})
 			continue
 
-		if not show_bodies or dist > half * 1.65 + UniverseGenerator.SYSTEM_RADIUS:
+		if not show_bodies or dist > half * 1.65 + _get_sector_outer_radius(record):
 			continue
 
 		var data := _get_system_data(record)
@@ -1057,15 +1143,100 @@ func _update_star_light() -> void:
 	match _active_star_type:
 		"red_dwarf_system":
 			_star_light.color = Color(1.0, 0.62, 0.44)
+		"brown_dwarf_system":
+			_star_light.color = Color(0.95, 0.48, 0.32)
 		"neutron_star_system":
 			_star_light.color = Color(0.68, 0.88, 1.0)
 		"black_hole_system":
-			_star_light.color = Color(0.922, 0.561, 0.953, 1.0)
+			_star_light.color = Color(1.0, 0.82, 0.48)
 		_:
 			_star_light.color = Color(1.0, 0.94, 0.78)
 
 	var proximity := clampf(1.0 - (dist / UniverseGenerator.SYSTEM_RADIUS), 0.0, 1.0)
 	_star_light.energy = star_light_base_energy * (0.45 + 0.55 * proximity) + pow(proximity, 3.0) * star_light_close_boost
+
+func _setup_atmosphere_wash() -> void:
+	var wash_layer := CanvasLayer.new()
+	wash_layer.name = "AtmosphereTintLayer"
+	wash_layer.layer = 1 # Subtle tint over world, below HUD if HUD is higher or above world sprites
+	add_child(wash_layer)
+
+	_atmos_wash_rect = ColorRect.new()
+	_atmos_wash_rect.name = "AtmosphereWash"
+	_atmos_wash_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_atmos_wash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_atmos_wash_rect.color = Color(0.0, 0.0, 0.0, 0.0)
+	wash_layer.add_child(_atmos_wash_rect)
+
+
+func _update_planet_tinting(delta: float) -> void:
+	if player_ship == null or not is_instance_valid(player_ship):
+		return
+
+	if not planet_tinting_enabled or is_zero_approx(planet_tint_intensity):
+		if player_ship.has_method(&"set_planet_tint"):
+			player_ship.set_planet_tint(Color.WHITE, 0.0, delta)
+		if _atmos_wash_rect != null:
+			_atmos_wash_rect.color = _atmos_wash_rect.color.lerp(Color(0.0, 0.0, 0.0, 0.0), 1.0 - exp(-6.0 * delta))
+		return
+
+	var ship_pos: Vector2 = player_ship.global_position
+	var accum_r: float = 0.0
+	var accum_g: float = 0.0
+	var accum_b: float = 0.0
+	var total_w: float = 0.0
+	var peak_w: float = 0.0
+
+	for sys_seed in live_bodies:
+		var bodies_map: Dictionary = live_bodies[sys_seed]
+		for body_idx in bodies_map:
+			var entry: Dictionary = bodies_map[body_idx]
+			var body_node: Node2D = entry["node"] as Node2D
+			var visual: CelestialBody = entry["visual"] as CelestialBody
+			if body_node == null or not is_instance_valid(body_node) or visual == null or not is_instance_valid(visual):
+				continue
+
+			var tdata: Dictionary = visual.get_tint_data()
+			var base_strength: float = float(tdata["strength"])
+			if base_strength <= 0.001:
+				continue
+
+			var world_r: float = maxf(float(tdata["world_radius"]), 16.0)
+			var inner_r: float = world_r * 1.05
+			var outer_r: float = world_r * float(tdata["radius_mult"]) * planet_tint_range_scale
+			if outer_r <= inner_r:
+				continue
+
+			var d_sq: float = ship_pos.distance_squared_to(body_node.global_position)
+			if d_sq >= outer_r * outer_r:
+				continue
+
+			var dist: float = sqrt(d_sq)
+			var falloff: float = 1.0 - smoothstep(inner_r, outer_r, dist)
+			var w: float = falloff * base_strength * planet_tint_intensity
+			if w <= 0.001:
+				continue
+
+			var c: Color = tdata["color"]
+			accum_r += c.r * w
+			accum_g += c.g * w
+			accum_b += c.b * w
+			total_w += w
+			if w > peak_w:
+				peak_w = w
+
+	var final_col: Color = Color.WHITE
+	var final_strength: float = 0.0
+	if total_w > 0.001:
+		final_col = Color(accum_r / total_w, accum_g / total_w, accum_b / total_w, 1.0)
+		final_strength = clampf(peak_w, 0.0, 1.0)
+
+	if player_ship.has_method(&"set_planet_tint"):
+		player_ship.set_planet_tint(final_col, final_strength, delta)
+
+	if _atmos_wash_rect != null:
+		var target_wash := Color(final_col.r, final_col.g, final_col.b, final_strength * screen_atmosphere_wash)
+		_atmos_wash_rect.color = _atmos_wash_rect.color.lerp(target_wash, 1.0 - exp(-5.0 * delta))
 
 
 func _setup_raider_spawner() -> void:

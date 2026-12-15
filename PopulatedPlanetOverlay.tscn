@@ -6,7 +6,10 @@
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_fpfgm"]
 
 [node name="PopulatedPlanetOverlay" type="Node2D" unique_id=2057922987]
+texture_filter = 1
 script = ExtResource("1_ky50c")
+sprite_tint = Color(0.30222905, 0.60102105, 0.7409173, 1)
+orbital_z_index = 0
 
 [node name="OrbitalDefenses" type="Node2D" parent="." unique_id=1812510567]
 

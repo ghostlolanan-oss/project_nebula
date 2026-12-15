@@ -9,25 +9,46 @@ extends CharacterBody2D
 @export var braking_strength: float = 4.0
 @export var bank_speed: float = 6.0 # How fast the ship tilts into a strafe
 
+@export_group("Planet Area Tinting")
+@export_range(0.0, 1.0, 0.02) var planet_tint_max_blend: float = 0.60
+@export_range(0.5, 1.8, 0.05) var planet_tint_brightness: float = 0.90
+@export_range(1.0, 20.0, 0.5) var planet_tint_smooth_speed: float = 6.5
+
 @export var projectile_scene: PackedScene = preload("res://scenes/weapons/PlayerProjectile.tscn")
 
 var cam: Camera2D
 var ship_sprite: Sprite2D
 var bank_blend: float = 0.0 # -1.0 (max left) to +1.0 (max right)
+var _base_hull_tint: Color = Color.WHITE
+
 
 func _ready() -> void:
-	# Find existing Camera2D child, or create one automatically so zoom works
 	cam = get_node_or_null("Camera2D")
 	if cam == null:
 		cam = Camera2D.new()
 		add_child(cam)
-	cam.ignore_rotation = true # Keep camera upright while the ship aims at the mouse
+	cam.ignore_rotation = true
 	cam.enabled = true
 	cam.make_current()
 
-	# Auto-detect your 9-frame Sprite2D for banking animation
 	ship_sprite = get_node_or_null("Sprite2D")
+	if ship_sprite != null:
+		_base_hull_tint = ship_sprite.self_modulate
 
+
+func set_planet_tint(tint_color: Color, strength: float, delta: float = 0.016) -> void:
+	if ship_sprite == null:
+		return
+	var blend: float = clampf(strength, 0.0, planet_tint_max_blend)
+	var target_tint := Color(
+		tint_color.r * planet_tint_brightness,
+		tint_color.g * planet_tint_brightness,
+		tint_color.b * planet_tint_brightness,
+		_base_hull_tint.a
+	)
+	var target: Color = _base_hull_tint.lerp(target_tint, blend)
+	var step: float = 1.0 - exp(-planet_tint_smooth_speed * maxf(delta, 0.001))
+	ship_sprite.self_modulate = ship_sprite.self_modulate.lerp(target, step)
 
 
 func _zoom_camera(factor: float) -> void:
@@ -51,25 +72,23 @@ func _physics_process(delta: float) -> void:
 		var target_angle := to_mouse.angle() + PI / 2.0
 		rotation = lerp_angle(rotation, target_angle, 1.0 - exp(-turn_responsiveness * delta))
 
-	# Local ship basis vectors
 	var forward := Vector2.UP.rotated(rotation)
 	var right := Vector2.RIGHT.rotated(rotation)
 
-	# 2. Forward & Reverse Thrust (along where the ship is facing)
+	# 2. Forward & Reverse Thrust
 	if Input.is_action_pressed("thrust"):
 		velocity += forward * thrust_acceleration * delta
 	if Input.is_action_pressed("reverse_thrust"):
 		velocity -= forward * thrust_acceleration * reverse_multiplier * delta
 
-	# 3. Left & Right Strafe (perpendicular to where the ship is facing)
+	# 3. Left & Right Strafe
 	var strafe_input := Input.get_axis("strafe_left", "strafe_right")
 	if strafe_input != 0.0:
 		velocity += right * strafe_input * strafe_acceleration * delta
 
-	# Update 9-frame banking animation if using the strafe spritesheet
 	_update_banking_animation(strafe_input, delta)
 
-# 4. Braking & Drag
+	# 4. Braking & Drag
 	var is_thrusting := (
 		Input.is_action_pressed("thrust")
 		or Input.is_action_pressed("reverse_thrust")
@@ -79,16 +98,15 @@ func _physics_process(delta: float) -> void:
 		velocity = velocity.move_toward(Vector2.ZERO, braking_strength * 100.0 * delta)
 	else:
 		velocity *= pow(drag, delta * 60.0)
-		if not is_thrusting and velocity.length_squared() < 25.0: # < 5 px/sec
+		if not is_thrusting and velocity.length_squared() < 25.0:
 			velocity = velocity.move_toward(Vector2.ZERO, 40.0 * delta)
-	
+
 	# 5. Firing
 	if Input.is_action_just_pressed("fire"):
 		shoot()
-	
+
 	velocity = velocity.limit_length(max_speed)
 	move_and_slide()
-	
 
 
 func _update_banking_animation(strafe_input: float, delta: float) -> void:
@@ -101,9 +119,7 @@ func shoot() -> void:
 	if projectile_scene == null:
 		return
 
-	var forward := -global_transform.y # PlayerShip faces Up (-Y)
-	# If you have a Muzzle Marker2D, replace the line below with:
-	# var spawn_pos := muzzle.global_position + forward * 14.0
+	var forward := -global_transform.y
 	var spawn_pos := global_position + forward * 64.0
 
 	var proj := projectile_scene.instantiate() as EnemyProjectile

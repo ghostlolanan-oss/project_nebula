@@ -2,10 +2,9 @@ shader_type canvas_item;
 render_mode blend_mix;
 
 // ============================================================================
-// Planet V2 - 2.5D/3D Sun-Baked Mercury-Like Planet Shader
-// True 3D spherical rotation & tangent-space normal perturbation matching
-// planet_moon.gdshader: recessed bowls + raised crater rims, 3D carved rilles
-// & scarps catching grazing terminator light, and 3-shade pixel outline.
+// Planet V2 - 2.5D/3D Rocky Planet Shader (Warm Bronze + Red Mars Presets)
+// True 3D spherical rotation & tangent-space normal perturbation: recessed
+// bowls + raised crater rims, 3D carved rilles & scarps, 3-shade outline.
 // ============================================================================
 
 group_uniforms Pixel_And_Shape;
@@ -37,8 +36,12 @@ uniform float crater_rim_height : hint_range(0.0, 1.0) = 0.58;
 uniform float micro_crater_strength : hint_range(0.0, 1.0) = 0.45;
 uniform int octaves : hint_range(1, 5) = 3;
 
+group_uniforms Palette_Preset;
+// 0 = Custom / Default (Warm Bronze-Sand Rocky)
+// 1 = Red Mars (Dusty Iron-Oxide Terracotta)
+uniform int palette_preset : hint_range(0, 1) = 0;
+
 group_uniforms Palette_Surface;
-// Warm sun-baked bronze / copper-taupe palette (distinct from silver-gray Moons)
 uniform vec4 rock_highlight : source_color = vec4(0.914, 0.788, 0.604, 1.0); // #e9c99a sunlit bronze-sand
 uniform vec4 rock_lit : source_color = vec4(0.737, 0.533, 0.369, 1.0);       // #bc885e warm iron-ochre
 uniform vec4 rock_mid : source_color = vec4(0.467, 0.306, 0.263, 1.0);       // #774e43 scorched copper-umber
@@ -115,7 +118,27 @@ float bayer_2x2(vec2 cell) {
 	return (c.x * 2.0 + c.y * 3.0 - 4.0 * c.x * c.y) * 0.25 - 0.375;
 }
 
-// 3D domain-warped Mercury rilles (recessed canyons + tectonic scarps)
+void get_rocky_palette(
+	out vec4 r0, out vec4 r1, out vec4 r2, out vec4 r3, out vec4 r4,
+	out vec4 o0, out vec4 o1, out vec4 o2
+) {
+	if (palette_preset == 1) {
+		// Red Mars (rusty terracotta / dusty Martian iron-oxide highlands)
+		r0 = vec4(0.929, 0.545, 0.369, 1.0); // #ed8b5e sunlit Martian dust peak
+		r1 = vec4(0.769, 0.329, 0.216, 1.0); // #c45437 warm iron-oxide red
+		r2 = vec4(0.525, 0.188, 0.157, 1.0); // #863028 rust canyon umber
+		r3 = vec4(0.271, 0.102, 0.118, 1.0); // #451a1e deep Martian shadow
+		r4 = vec4(0.125, 0.047, 0.071, 1.0); // #200c12 nightside basalt
+		o0 = vec4(0.961, 0.620, 0.435, 1.0); // #f59e6f warm Martian rim
+		o1 = vec4(0.612, 0.239, 0.184, 1.0); // #9c3d2f mid rust rim
+		o2 = vec4(0.145, 0.055, 0.082, 1.0); // #250e15 dark rim
+	} else {
+		// 0 = Default Warm Bronze-Sand
+		r0 = rock_highlight; r1 = rock_lit; r2 = rock_mid; r3 = rock_dark; r4 = rock_deep;
+		o0 = outline_light; o1 = outline_mid; o2 = outline_dark;
+	}
+}
+
 float eval_rille_height(vec3 pos, out float in_rille_out) {
 	vec3 s_off = vec3(seed * 4.3, seed * 7.1, seed * 2.9);
 	vec3 q = pos * rille_scale + s_off;
@@ -125,15 +148,12 @@ float eval_rille_height(vec3 pos, out float in_rille_out) {
 	vec3 warped = pos * (rille_scale * 0.58) + vec3(w1 - 0.5, w2 - 0.5, (w1 - w2) * 0.6) * rille_warp + s_off * 0.5;
 	float r_n = fbm3d(warped, octaves);
 
-	// Carve sinuous recessed troughs & flat-topped mesas
 	float trough = smoothstep(rille_cutoff - 0.08, rille_cutoff + 0.07, r_n);
 	in_rille_out = trough;
 
-	// Height drops inside rilles and carries gentle rocky undulation outside
 	return (w1 - 0.5) * 0.22 - trough * 0.65;
 }
 
-// 3D sphere-shell impact craters with concave bowls AND crisp raised Mercury rims
 void eval_mercury_craters(
 	vec3 pos,
 	float scale,
@@ -185,9 +205,7 @@ void eval_mercury_craters(
 					float t_len = length(tangent);
 					vec3 slope_dir = t_len > 0.0001 ? tangent / t_len : vec3(0.0);
 
-					// Concave inner bowl wall (normal tilts inward toward center)
 					float inner_wall = smoothstep(0.45, 0.84, d) * smoothstep(1.02, 0.90, d);
-					// Raised outer rim slope (normal tilts outward away from center)
 					float outer_rim = smoothstep(0.94, 1.06, d) * smoothstep(1.28, 1.06, d) * rim_amp;
 
 					out_slope = slope_dir * (outer_rim - inner_wall);
@@ -212,6 +230,10 @@ void fragment() {
 		discard;
 	}
 
+	vec4 r0, r1, r2, r3, r4;
+	vec4 o0, o1, o2;
+	get_rocky_palette(r0, r1, r2, r3, r4, o0, o1, o2);
+
 	vec2 raw_light = light_origin - vec2(0.5);
 	vec2 light_2d = (length(raw_light) > 0.0001) ? normalize(raw_light) : vec2(-0.7071, -0.7071);
 	vec3 light_dir = normalize(vec3(light_2d, light_elevation));
@@ -221,11 +243,11 @@ void fragment() {
 	if (d_circle > inner_r) {
 		vec2 rim_dir = normalize(uv - vec2(0.5) + vec2(0.0001));
 		float rim_lit = dot(rim_dir, light_2d) * 0.5 + 0.5 + dith * 0.6;
-		vec4 out_col = outline_dark;
+		vec4 out_col = o2;
 		if (rim_lit > outline_light_border) {
-			out_col = outline_light;
+			out_col = o0;
 		} else if (rim_lit > outline_shadow_border) {
-			out_col = outline_mid;
+			out_col = o1;
 		}
 		COLOR = out_col;
 	} else {
@@ -233,7 +255,6 @@ void fragment() {
 		float z = sqrt(max(0.0, 1.0 - dot(p, p)));
 		vec3 screen_normal = normalize(vec3(p, z));
 
-		// True 3D axial tilt & Y-axis spin (matches planet_moon.gdshader)
 		float spin = TIME * roll_speed;
 		vec3 tilted_pos = vec3(rot2(screen_normal.xy, rotation), screen_normal.z);
 		vec3 pos = rotate_y(tilted_pos, spin);
@@ -241,7 +262,6 @@ void fragment() {
 		vec3 tilted_light = vec3(rot2(light_dir.xy, rotation), light_dir.z);
 		vec3 local_light = rotate_y(tilted_light, spin);
 
-		// 1. 3D Craters (main raised-rim basins + secondary pockmarks)
 		vec3 slope_main;
 		float ao_main;
 		float rim_main;
@@ -254,7 +274,6 @@ void fragment() {
 			eval_mercury_craters(pos, crater_scale * 2.15, crater_density * 0.46, crater_rim_height * 0.45, seed * 43.17 + 7.1, slope_micro, ao_micro, rim_micro);
 		}
 
-		// 2. 3D Rilles & Tectonic Scarps with tangent-plane finite-difference normal
 		vec3 up_ref = (abs(pos.y) < 0.9) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
 		vec3 t1 = normalize(cross(up_ref, pos));
 		vec3 t2 = cross(pos, t1);
@@ -267,7 +286,6 @@ void fragment() {
 		float h2 = eval_rille_height(normalize(pos + t2 * eps), dummy_r);
 		vec3 slope_rille = clamp(-((h1 - h0) * t1 + (h2 - h0) * t2) / max(eps * 2.8, 0.01), vec3(-1.0), vec3(1.0));
 
-		// Suppress harsh relief highlights deep on the night side while accentuating terminator relief
 		float base_ndotl = dot(pos, local_light);
 		float lit_mask = smoothstep(-0.28, 0.22, base_ndotl);
 
@@ -276,11 +294,9 @@ void fragment() {
 		vec3 perturbed_normal = normalize(pos + total_slope);
 		float lit = dot(perturbed_normal, local_light);
 
-		// Subtle 3D mineral mottling (basalt plains vs warm dust highlands)
 		float regolith = fbm3d(pos * 2.4 + vec3(seed * 6.7), 3);
 		lit += (regolith - 0.5) * 0.14;
 
-		// Ambient occlusion inside craters & rilles + subtle sunlit rim highlight
 		float total_ao = max(ao_main, ao_micro * 0.60 * micro_crater_strength);
 		lit -= total_ao * (crater_strength * 0.22);
 		lit -= in_rille * (rille_depth * 0.26);
@@ -288,15 +304,15 @@ void fragment() {
 
 		lit += dith;
 
-		vec4 final_col = rock_deep;
+		vec4 final_col = r4;
 		if (lit > light_border_1) {
-			final_col = rock_highlight;
+			final_col = r0;
 		} else if (lit > light_border_2) {
-			final_col = rock_lit;
+			final_col = r1;
 		} else if (lit > light_border_3) {
-			final_col = rock_mid;
+			final_col = r2;
 		} else if (lit > light_border_4) {
-			final_col = rock_dark;
+			final_col = r3;
 		}
 
 		COLOR = final_col;

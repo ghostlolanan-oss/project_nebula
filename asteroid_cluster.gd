@@ -3,13 +3,13 @@ extends Node2D
 
 signal cluster_depleted(cluster: AsteroidCluster)
 
-const ASTEROID_SCENE: PackedScene = preload("res://asteroid.tscn")
+const ASTEROID_SCENE: PackedScene = preload("res://Asteroid.tscn")
 
 @export_group("Mineable Asteroids")
 @export var min_asteroids: int = 2
 @export var max_asteroids: int = 4
-@export var cluster_radius: float = 750.0
-@export var min_asteroid_spacing: float = 250.0
+@export var cluster_radius: float = 780.0
+@export var min_asteroid_spacing: float = 280.0
 
 @export_group("Background Shader Asteroids")
 @export var bg_asteroid_count: int = 9
@@ -19,6 +19,10 @@ const ASTEROID_SCENE: PackedScene = preload("res://asteroid.tscn")
 
 var cluster_seed: int = 0
 var star_world_pos: Vector2 = Vector2.ZERO
+var cluster_zone: String = "goldilocks"
+var host_planet_type: String = ""
+var star_type: String = "red_dwarf"
+var is_void_cluster: bool = false
 var is_streamed: bool = false
 var is_depleted: bool = false
 
@@ -28,10 +32,22 @@ var _bg_asteroids: Array[Dictionary] = []
 
 
 # Call BEFORE add_child() when streamed by space_world.gd
-func configure(p_seed: int, p_star_world_pos: Vector2, p_radius: float = 750.0) -> void:
+func configure(
+	p_seed: int,
+	p_star_world_pos: Vector2,
+	p_radius: float = 780.0,
+	p_zone: String = "goldilocks",
+	p_planet_type: String = "",
+	p_star_type: String = "red_dwarf",
+	p_is_void_cluster: bool = false
+) -> void:
 	cluster_seed = p_seed
 	star_world_pos = p_star_world_pos
 	cluster_radius = p_radius
+	cluster_zone = p_zone
+	host_planet_type = p_planet_type
+	star_type = p_star_type
+	is_void_cluster = p_is_void_cluster
 	is_streamed = true
 
 
@@ -41,7 +57,6 @@ func _ready() -> void:
 		if cluster_seed == 0:
 			cluster_seed = randi()
 
-	# Plain Node2D avoids CanvasGroup backbuffer bugs in GL Compatibility
 	var existing_bg := get_node_or_null("BackgroundChunks")
 	if existing_bg is CanvasGroup:
 		existing_bg.name = "OldBackgroundChunks"
@@ -89,8 +104,83 @@ func _process(delta: float) -> void:
 			node.position = -node.position.normalized() * (max_bg_dist * 0.94)
 
 
+func _roll_mineable_count(rng: RandomNumberGenerator) -> int:
+	if max_asteroids <= min_asteroids:
+		return min_asteroids
+	# Favor 2..3 asteroids per cluster, with 4 as a rarer roll
+	if min_asteroids == 2 and max_asteroids == 4:
+		var roll: float = rng.randf()
+		if roll >= 0.88:
+			return 4
+		if roll >= 0.45:
+			return 3
+		return 2
+	return rng.randi_range(min_asteroids, max_asteroids)
+
+
+func _pick_asteroid_variant(rng: RandomNumberGenerator) -> Asteroid.AsteroidVariant:
+	var roll: float = rng.randf()
+
+	# 1. Void Zone: Metallic Silver + Metallic Gold + Dark Blue Ice
+	#    (Obsidian ONLY in Brown Dwarf & Neutron Star systems)
+	if is_void_cluster or cluster_zone == "void":
+		var allow_obsidian: bool = (
+			star_type == "brown_dwarf"
+			or star_type == "pulsar"
+			or star_type == "magnetar"
+			or star_type == "neutron_star"
+		)
+		if allow_obsidian:
+			if roll < 0.28:
+				return Asteroid.AsteroidVariant.METALLIC_SILVER
+			elif roll < 0.46:
+				return Asteroid.AsteroidVariant.METALLIC_GOLD
+			elif roll < 0.74:
+				return Asteroid.AsteroidVariant.DARK_BLUE_ICE
+			else:
+				return Asteroid.AsteroidVariant.OBSIDIAN
+		else:
+			if roll < 0.38:
+				return Asteroid.AsteroidVariant.METALLIC_SILVER
+			elif roll < 0.62:
+				return Asteroid.AsteroidVariant.METALLIC_GOLD
+			else:
+				return Asteroid.AsteroidVariant.DARK_BLUE_ICE
+
+	# 2. Frost Zone: Ice, Generic (Rocky), less Metallic Silver, rare Gold Metallic
+	if cluster_zone == "frost":
+		if host_planet_type == "ice" or host_planet_type == "ice_wind":
+			if roll < 0.54:
+				return Asteroid.AsteroidVariant.ICY
+			elif roll < 0.80:
+				return Asteroid.AsteroidVariant.ROCKY
+			elif roll < 0.94:
+				return Asteroid.AsteroidVariant.METALLIC_SILVER
+			else:
+				return Asteroid.AsteroidVariant.METALLIC_GOLD
+		else:
+			# Gas Giants & general Frost orbits
+			if roll < 0.38:
+				return Asteroid.AsteroidVariant.ICY
+			elif roll < 0.72:
+				return Asteroid.AsteroidVariant.ROCKY
+			elif roll < 0.90:
+				return Asteroid.AsteroidVariant.METALLIC_SILVER
+			else:
+				return Asteroid.AsteroidVariant.METALLIC_GOLD
+
+	# 3. Goldilocks Zone: Occasional Generic (Rocky), rarely Metallic Silver
+	if host_planet_type == "rocky":
+		return Asteroid.AsteroidVariant.METALLIC_SILVER if roll < 0.24 else Asteroid.AsteroidVariant.ROCKY
+	return Asteroid.AsteroidVariant.METALLIC_SILVER if roll < 0.12 else Asteroid.AsteroidVariant.ROCKY
+
+
 func _spawn_mineable_asteroids(rng: RandomNumberGenerator) -> void:
-	var count := rng.randi_range(min_asteroids, max_asteroids)
+	# Heat zone never spawns mineable asteroids
+	if cluster_zone == "radiation":
+		return
+
+	var count: int = _roll_mineable_count(rng)
 	var placed_positions: Array[Vector2] = []
 
 	for _i in range(count):
@@ -108,6 +198,7 @@ func _spawn_mineable_asteroids(rng: RandomNumberGenerator) -> void:
 			asteroid.size_tier = Asteroid.SizeTier.MEDIUM
 			asteroid.health = 40.0
 
+		asteroid.asteroid_variant = _pick_asteroid_variant(rng)
 		asteroid.asteroid_seed = rng.randi()
 		asteroid.star_world_pos = star_world_pos
 		asteroid.position = spawn_pos
@@ -122,6 +213,9 @@ func _spawn_mineable_asteroids(rng: RandomNumberGenerator) -> void:
 
 
 func _spawn_background_asteroids(rng: RandomNumberGenerator) -> void:
+	if cluster_zone == "radiation":
+		return
+
 	var max_r := cluster_radius * bg_radius_multiplier
 	var placed_positions: Array[Vector2] = []
 
@@ -132,7 +226,6 @@ func _spawn_background_asteroids(rng: RandomNumberGenerator) -> void:
 
 		asteroid.is_background_decor = true
 
-		# Mix small, medium, and large shader-rendered rocks for depth
 		var roll := rng.randf()
 		if roll < 0.50:
 			asteroid.size_tier = Asteroid.SizeTier.SMALL

@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://lt7i4d7r7yjg"]
+
+[ext_resource type="Script" uid="uid://cvml1pcdghrmt" path="res://asteroid_shader_test.gd" id="1_d8lir"]
+
+[node name="AsteroidShaderTest" type="Node2D" unique_id=310714158]
+script = ExtResource("1_d8lir")

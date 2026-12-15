@@ -15,6 +15,9 @@ galaxy_structure = 5
 min_stream_radius = 10000.0
 max_stream_radius = 60000.0
 system_cache_limit = 48
+planet_tint_intensity = 0.7
+planet_tint_range_scale = 2.05
+screen_atmosphere_wash = 0.025
 spawn_raider_on_start = true
 
 [node name="SpaceBackground" parent="." unique_id=1085026131 instance=ExtResource("2_4sap4")]

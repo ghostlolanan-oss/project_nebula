@@ -4,7 +4,7 @@ class_name Asteroid
 enum SizeTier {
 	SMALL = 64,
 	MEDIUM = 128,
-	LARGE = 256,
+	LARGE = 210,
 }
 
 enum ClusterShape {
@@ -13,6 +13,62 @@ enum ClusterShape {
 	CONCAVE_L_BEND,
 	TWIN_LOBE,
 }
+
+enum AsteroidVariant {
+	ROCKY,
+	ICY,
+	METALLIC_SILVER,
+	METALLIC_GOLD,
+	DARK_BLUE_ICE,
+	OBSIDIAN,
+}
+
+const VARIANT_SHADERS: Dictionary = {
+	AsteroidVariant.ICY: "res://shaders/asteroids/asteroid_icy.gdshader",
+	AsteroidVariant.METALLIC_SILVER: "res://shaders/asteroids/asteroid_metallic_silver.gdshader",
+	AsteroidVariant.METALLIC_GOLD: "res://shaders/asteroids/asteroid_metallic_gold.gdshader",
+	AsteroidVariant.DARK_BLUE_ICE: "res://shaders/asteroids/asteroid_dark_blue_ice.gdshader",
+	AsteroidVariant.OBSIDIAN: "res://shaders/asteroids/asteroid_obsidian.gdshader",
+}
+
+# Pre-calculated yields per variant & size tier ("bonus" = independent +0..1 flat rolls at spawn)
+const VARIANT_LOOT_TABLES: Dictionary = {
+	AsteroidVariant.ROCKY: {
+		SizeTier.SMALL:  {"fixed": {&"silica": 1}, "bonus": [&"ferrum"]},
+		SizeTier.MEDIUM: {"fixed": {&"silica": 2, &"ferrum": 1}, "bonus": [&"silica"]},
+		SizeTier.LARGE:  {"fixed": {&"silica": 3, &"ferrum": 2}, "bonus": [&"silica"]},
+	},
+	AsteroidVariant.ICY: {
+		SizeTier.SMALL:  {"fixed": {&"hydro": 1}, "bonus": []},
+		SizeTier.MEDIUM: {"fixed": {&"hydro": 2, &"oxa": 1}, "bonus": [&"hydro", &"silica"]},
+		SizeTier.LARGE:  {"fixed": {&"hydro": 3, &"oxa": 2}, "bonus": [&"oxa", &"silica"]},
+	},
+	AsteroidVariant.DARK_BLUE_ICE: {
+		SizeTier.SMALL:  {"fixed": {&"oxa": 1}, "bonus": []},
+		SizeTier.MEDIUM: {"fixed": {&"oxa": 2, &"nevun": 1}, "bonus": [&"oxa"]},
+		SizeTier.LARGE:  {"fixed": {&"oxa": 3, &"nevun": 2}, "bonus": [&"nevun"]},
+	},
+	AsteroidVariant.METALLIC_SILVER: {
+		SizeTier.SMALL:  {"fixed": {&"ferrum": 1}, "bonus": [&"silica"]},
+		SizeTier.MEDIUM: {"fixed": {&"ferrum": 2, &"silica": 1}, "bonus": [&"ndymium"]},
+		SizeTier.LARGE:  {"fixed": {&"ferrum": 4, &"ndymium": 1}, "bonus": [&"ferrum", &"ndymium"]},
+	},
+	AsteroidVariant.METALLIC_GOLD: {
+		SizeTier.SMALL:  {"fixed": {&"aurum": 1}, "bonus": []},
+		SizeTier.MEDIUM: {"fixed": {&"ferrum": 2, &"aurum": 1}, "bonus": [&"aurum"]},
+		SizeTier.LARGE:  {"fixed": {&"ferrum": 3, &"aurum": 2}, "bonus": [&"aurum"]},
+	},
+	AsteroidVariant.OBSIDIAN: {
+		SizeTier.SMALL:  {"fixed": {&"ndymium": 1}, "bonus": []},
+		SizeTier.MEDIUM: {"fixed": {&"silica": 1, &"ndymium": 2}, "bonus": [&"ndymium", &"silica"]},
+		SizeTier.LARGE:  {"fixed": {&"ndymium": 3, &"silica": 2}, "bonus": [&"ndymium"]},
+	},
+}
+
+static var _variant_shader_cache: Dictionary = {}
+
+@export var asteroid_variant: AsteroidVariant = AsteroidVariant.ROCKY
+@export_range(0.0, 1.0) var bonus_drop_chance: float = 0.50 # Chance for the +1 bonus primary resource
 
 @export var size_tier: SizeTier = SizeTier.LARGE
 @export var health: float = 50.0
@@ -58,7 +114,7 @@ var _inherited_chunk_hulls: Dictionary = {}   # chunk_id -> PackedVector2Array (
 # Runtime asteroid state
 var _mat: ShaderMaterial
 var _tex_size: int = 64
-var _half_size: float = 128.0
+var _half_size: float = 100.0
 var _max_health: float = 36.0
 
 var _chunk_grid: PackedInt32Array = PackedInt32Array() # -1 = empty, >=0 = chunk_id
@@ -121,12 +177,27 @@ func _setup_unique_material() -> void:
 	var src_mat := polygon.material as ShaderMaterial
 	if src_mat == null:
 		return
-	# Duplicate per asteroid so crack_map, origin offset, and light_angle are strictly per-instance
+
+	if (
+		not is_background_decor
+		and not inherited_from_parent
+		and asteroid_variant != AsteroidVariant.ROCKY
+		and VARIANT_SHADERS.has(asteroid_variant)
+	):
+		var sh_path: String = str(VARIANT_SHADERS[asteroid_variant])
+		if not _variant_shader_cache.has(sh_path) and ResourceLoader.exists(sh_path):
+			_variant_shader_cache[sh_path] = load(sh_path)
+		var variant_shader := _variant_shader_cache.get(sh_path) as Shader
+		if variant_shader != null:
+			_mat = ShaderMaterial.new()
+			_mat.shader = variant_shader
+			polygon.material = _mat
+			return
+
 	_mat = src_mat.duplicate() as ShaderMaterial
 	polygon.material = _mat
 
 	if is_background_decor:
-		# Dark desaturated grey palette so background rocks clearly separate from mineable asteroids
 		_mat.set_shader_parameter(&"use_color_ramp", false)
 		_mat.set_shader_parameter(&"color_shadow", Color(0.11, 0.12, 0.14, 1.0))
 		_mat.set_shader_parameter(&"color_mid", Color(0.20, 0.22, 0.25, 1.0))
@@ -134,7 +205,7 @@ func _setup_unique_material() -> void:
 	elif custom_color_ramp != null:
 		_mat.set_shader_parameter(&"color_ramp", custom_color_ramp)
 		_mat.set_shader_parameter(&"use_color_ramp", true)
-	elif _mat.get_shader_parameter(&"color_ramp") == null:
+	elif asteroid_variant == AsteroidVariant.ROCKY and _mat.get_shader_parameter(&"color_ramp") == null:
 		_mat.set_shader_parameter(&"color_ramp", _get_default_color_ramp())
 
 
@@ -193,6 +264,7 @@ func generate_asteroid() -> void:
 		_generate_fresh_chunk_cluster(rng)
 		_run_wfc_regional_collapse(rng)
 		_extract_seams_from_grid(rng, {})
+		_assign_fixed_chunk_loot(rng)
 		_chunk_hulls.clear()
 
 	_rebuild_visuals_and_colliders(reused_shape)
@@ -208,6 +280,49 @@ func generate_asteroid() -> void:
 		_mat.set_shader_parameter(&"pattern_origin_offset", pattern_origin_offset)
 		_mat.set_shader_parameter(&"art_pixel_world", float(art_pixel_size))
 	update_star_light(star_world_pos)
+	
+func _assign_fixed_chunk_loot(rng: RandomNumberGenerator) -> void:
+	if is_background_decor or _chunks.is_empty():
+		return
+
+	var variant_table: Dictionary = VARIANT_LOOT_TABLES.get(
+		asteroid_variant,
+		VARIANT_LOOT_TABLES[AsteroidVariant.ROCKY]
+	)
+	var tier_entry: Dictionary = variant_table.get(size_tier, variant_table[SizeTier.SMALL])
+
+	# 1. Pre-calculate exact drops once at spawn (flat RNG before any damage occurs)
+	var bag: Array[StringName] = []
+	var fixed_map: Dictionary = tier_entry.get("fixed", {})
+	for res_type in fixed_map.keys():
+		var qty: int = int(fixed_map[res_type])
+		for _q in range(qty):
+			bag.append(res_type as StringName)
+
+	var bonus_list: Array = tier_entry.get("bonus", [])
+	for bonus_var in bonus_list:
+		var bonus_res: StringName = bonus_var as StringName
+		if bonus_res != &"" and rng.randf() < bonus_drop_chance:
+			bag.append(bonus_res)
+
+	# 2. Initialize empty loot slots on every chunk & shuffle chunk order
+	var cids: Array[int] = []
+	for cid_var in _chunks.keys():
+		var cid: int = int(cid_var)
+		(_chunks[cid] as Dictionary)["loot"] = []
+		cids.append(cid)
+
+	for i in range(cids.size() - 1, 0, -1):
+		var j: int = rng.randi_range(0, i)
+		var tmp: int = cids[i]
+		cids[i] = cids[j]
+		cids[j] = tmp
+
+	# 3. Assign every pre-rolled resource across chunks so 100% of the bag is guaranteed to drop
+	for idx in range(bag.size()):
+		var target_cid: int = cids[idx % cids.size()]
+		var chunk_data: Dictionary = _chunks[target_cid]
+		(chunk_data["loot"] as Array).append(bag[idx])
 
 
 func _edges_have_samples(edges_dict: Dictionary) -> bool:
@@ -2017,6 +2132,21 @@ func _spawn_detached_region(
 	piece.custom_color_ramp = custom_color_ramp
 	piece.health = maxf(float(chunks_dict.size()) * 7.5, 9.0)
 
+	if "asteroid_variant" in self:
+		piece.set(&"asteroid_variant", get(&"asteroid_variant"))
+
+	if _mat != null:
+		var piece_poly := piece.get_node_or_null("Polygon2D") as Polygon2D
+		if piece_poly != null:
+			var inherited_mat := _mat.duplicate() as ShaderMaterial
+			inherited_mat.set_shader_parameter(&"has_crack_map", false)
+			inherited_mat.set_shader_parameter(&"crack_map", null)
+			inherited_mat.set_shader_parameter(&"debris_age", -1.0)
+			inherited_mat.set_shader_parameter(&"smoke_age", -1.0)
+			inherited_mat.set_shader_parameter(&"debris_layer_filter", 0)
+			inherited_mat.set_shader_parameter(&"hide_rock", false)
+			piece_poly.material = inherited_mat
+
 	piece.inherited_from_parent = true
 	piece.pattern_origin_offset = new_origin_offset
 	piece._inherited_grid_size = grid_size
@@ -2053,15 +2183,19 @@ func _spawn_detached_region(
 	var spin_dir := -1.0 if randf() < 0.5 else 1.0
 	piece.angular_velocity = angular_velocity + spin_dir * randf_range(min_spin_speed * 1.1, max_spin_speed * 1.5)
 
-
 func destroy_asteroid() -> void:
 	_spawn_fx_overlay(Vector2.ZERO, Vector2.RIGHT, randf_range(1.0, 999.0), true, true)
-	var is_smallest_unit := size_tier == SizeTier.SMALL or _chunks.size() <= 1
-	if is_smallest_unit and randf() < small_chunk_drop_chance:
-		var count := maxi(1, randi_range(drops_on_destroy_min, drops_on_destroy_max))
-		_spawn_resource_drops(count, global_position)
-	queue_free()
 
+	var drops_to_spawn: Array[StringName] = []
+	for cid_var in _chunks.keys():
+		var chunk_data: Dictionary = _chunks[cid_var]
+		var chunk_loot: Array = chunk_data.get("loot", [])
+		for res_var in chunk_loot:
+			drops_to_spawn.append(res_var as StringName)
+
+	if not drops_to_spawn.is_empty():
+		_spawn_specific_resource_drops(drops_to_spawn, global_position)
+	queue_free()
 
 func _spawn_fx_overlay(
 	origin_local: Vector2,
@@ -2103,9 +2237,7 @@ func _spawn_fx_overlay(
 	tw.set_parallel(true)
 
 	if play_debris:
-		var d_life: float = float(fx_mat.get_shader_parameter(&"debris_lifetime"))
-		if d_life <= 0.0:
-			d_life = 0.85
+		var d_life: float = _get_shader_float(fx_mat, &"debris_lifetime", 1.55)
 
 		fx_mat.set_shader_parameter(&"debris_layer_filter", 0 if play_smoke else 2)
 		fx_mat.set_shader_parameter(&"debris_origin_local", origin_local)
@@ -2124,9 +2256,7 @@ func _spawn_fx_overlay(
 		)
 
 	if play_smoke:
-		var s_life: float = float(fx_mat.get_shader_parameter(&"smoke_lifetime"))
-		if s_life <= 0.0:
-			s_life = 0.75
+		var s_life: float = _get_shader_float(fx_mat, &"smoke_lifetime", 0.75)
 
 		fx_mat.set_shader_parameter(&"smoke_origin_local", origin_local)
 		fx_mat.set_shader_parameter(&"smoke_seed", fx_seed + 17.3)
@@ -2143,24 +2273,24 @@ func _spawn_fx_overlay(
 	tw.chain().tween_callback(fx_poly.queue_free)
 
 
-func _spawn_resource_drops(count: int, origin_pos: Vector2 = Vector2.ZERO) -> void:
-	if resource_chunk_scene == null or count <= 0:
+func _spawn_specific_resource_drops(resources: Array[StringName], origin_pos: Vector2 = Vector2.ZERO) -> void:
+	if resource_chunk_scene == null or resources.is_empty():
 		return
 	var spawn_origin := origin_pos if origin_pos != Vector2.ZERO else global_position
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
 
 	var container := get_parent() if get_parent() != null else get_tree().current_scene
-	for _i in range(count):
+	for res_type in resources:
 		var chunk := resource_chunk_scene.instantiate() as ResourceChunk
 		if chunk == null:
 			continue
-		chunk.resource_type = Inventory.pick_random_resource(rng)
+		chunk.resource_type = res_type
 		chunk.chunk_seed = rng.randi()
-		chunk.chunk_radius = rng.randf_range(11.0, 15.0)
+		chunk.chunk_radius = ResourceChunk.FIXED_CHUNK_RADIUS
 		chunk.star_world_pos = star_world_pos
 
-		var offset := Vector2.RIGHT.rotated(rng.randf_range(0.0, TAU)) * rng.randf_range(6.0, 18.0)
+		var offset := Vector2.RIGHT.rotated(rng.randf_range(0.0, TAU)) * rng.randf_range(8.0, 22.0)
 		chunk.position = container.to_local(spawn_origin + offset)
 		container.add_child(chunk)
 		chunk.global_position = spawn_origin + offset
@@ -2217,14 +2347,21 @@ func _compute_chunk_centroid_px(target_cid: int) -> Vector2:
 				sum += Vector2(float(x) + 0.5, float(y) + 0.5)
 				count += 1
 	return sum / float(maxi(count, 1))
+	
+func _get_shader_float(mat: ShaderMaterial, param: StringName, fallback: float) -> float:
+	if mat == null:
+		return fallback
+	var val: Variant = mat.get_shader_parameter(param)
+	if val is float or val is int:
+		var f: float = float(val)
+		return f if f > 0.0 else fallback
+	return fallback
 
 
 func _trigger_debris_burst(origin_local: Vector2, dir_local: Vector2) -> void:
 	if _mat == null:
 		return
-	var lifetime: float = float(_mat.get_shader_parameter(&"debris_lifetime"))
-	if lifetime <= 0.0:
-		lifetime = 0.85
+	var lifetime: float = _get_shader_float(_mat, &"debris_lifetime", 1.55)
 
 	var burst_seed: float = randf_range(1.0, 999.0)
 	var dir_n: Vector2 = dir_local.normalized() if dir_local.length_squared() > 0.001 else Vector2.RIGHT

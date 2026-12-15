@@ -5,12 +5,12 @@
 [node name="UniverseGenerator" type="Node2D" unique_id=599791924]
 texture_filter = 1
 script = ExtResource("1_bugjx")
-body_unit = 240.0
-global_anim_speed = 0.1
-red_dwarf_visual_scale = 0.39999999999999997
-red_dwarf_resolution_px = 240.0
+body_unit = 300.0
+red_dwarf_visual_scale = 0.4
 red_dwarf_effect_scale = 0.4
 red_dwarf_anim_speed = 0.4
+moon_visual_scale = 2.0
+moon_resolution_px = 240.0
 
 [node name="TextureRect" type="TextureRect" parent="." unique_id=2017849371]
 texture_filter = 1

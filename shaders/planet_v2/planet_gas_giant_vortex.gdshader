@@ -285,16 +285,27 @@ vec2 eval_gas_surface(
 	float t_vortex,
 	vec3 s_off
 ) {
-	// 1. Giant Hero Surface Vortex: geodesic oval coordinates + streamline bowing + spiral twist
+	// 1. Giant Hero Surface Vortex (antipodal pair so one storm is always on the visible hemisphere)
 	vec3 pos_hero = pos;
 	float r_ell = 10.0;
 	vec2 q_ell = vec2(0.0);
 	float spin_dir = (vortex_spin_speed >= 0.0) ? 1.0 : -1.0;
 
-	float cos_d = dot(pos, v_center);
-	if (cos_d > -0.15) {
+	vec3 vc = v_center;
+	vec3 ee = e_east;
+	vec3 en = e_north;
+	float cos_d = dot(pos, vc);
+	if (cos_d < 0.0) {
+		vc = -v_center;
+		ee = -e_east;
+		en = e_north;
+		cos_d = -cos_d;
+		spin_dir = -spin_dir; // Opposite hemisphere Coriolis spin
+	}
+
+	if (cos_d > 0.0) {
 		float ang_d = acos(clamp(cos_d, -1.0, 1.0));
-		vec2 proj_xy = vec2(dot(pos, e_east), dot(pos, e_north));
+		vec2 proj_xy = vec2(dot(pos, ee), dot(pos, en));
 		float proj_len = length(proj_xy);
 		vec2 geo_xy = (proj_len > 0.0001) ? (proj_xy / proj_len) * ang_d : vec2(0.0);
 
@@ -304,7 +315,6 @@ vec2 eval_gas_surface(
 		r_ell = length(q_ell);
 
 		if (r_ell < 2.85) {
-			// A. Monotonic streamline deflection: bows surrounding cloud bands cleanly north & south around the oval
 			float bow_prof = exp(-pow(max(r_ell - 0.85, 0.0) / 0.88, 2.0)) * smoothstep(2.85, 1.85, r_ell);
 			float bow_k = clamp(vortex_band_bend * 0.60, 0.0, 0.62);
 			vec2 q_bow = vec2(
@@ -312,7 +322,6 @@ vec2 eval_gas_surface(
 				q_ell.y * (1.0 - bow_k * bow_prof)
 			);
 
-			// B. Bounded elliptical swirl pulls approaching clouds spirally around the vortex perimeter (zero windup)
 			float swirl_env = exp(-pow(r_ell / 1.06, 2.15)) * smoothstep(2.35, 1.35, r_ell);
 			float theta_sw = spin_dir * vortex_swirl_twist * swirl_env * (1.0 + 0.06 * sin(t_swirl * 1.25));
 			vec2 q_swirl = rot2(q_bow, theta_sw);
@@ -322,11 +331,11 @@ vec2 eval_gas_surface(
 			if (gw_len > 0.0001) {
 				vec2 gw_dir = geo_warped / gw_len;
 				pos_hero = normalize(
-					v_center * cos(gw_len)
-					+ (e_east * gw_dir.x + e_north * gw_dir.y) * sin(gw_len)
+					vc * cos(gw_len)
+					+ (ee * gw_dir.x + en * gw_dir.y) * sin(gw_len)
 				);
 			} else {
-				pos_hero = v_center;
+				pos_hero = vc;
 			}
 		}
 	}
