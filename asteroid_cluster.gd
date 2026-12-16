@@ -118,66 +118,87 @@ func _roll_mineable_count(rng: RandomNumberGenerator) -> int:
 	return rng.randi_range(min_asteroids, max_asteroids)
 
 
+func _is_exotic_star_system() -> bool:
+	return (
+		star_type == "black_hole"
+		or star_type == "supermassive_black_hole"
+		or star_type == "neutron_star"
+		or star_type == "pulsar"
+		or star_type == "magnetar"
+	)
+
+
 func _pick_asteroid_variant(rng: RandomNumberGenerator) -> Asteroid.AsteroidVariant:
 	var roll: float = rng.randf()
 
-	# 1. Void Zone: Metallic Silver + Metallic Gold + Dark Blue Ice
-	#    (Obsidian ONLY in Brown Dwarf & Neutron Star systems)
-	if is_void_cluster or cluster_zone == "void":
-		var allow_obsidian: bool = (
-			star_type == "brown_dwarf"
-			or star_type == "pulsar"
-			or star_type == "magnetar"
-			or star_type == "neutron_star"
-		)
-		if allow_obsidian:
-			if roll < 0.28:
-				return Asteroid.AsteroidVariant.METALLIC_SILVER
-			elif roll < 0.46:
+	# 1. Outer Void:
+	#    - Black Hole / Neutron Star (Obsidian in pool): Au : Ag : Blue Ice : Obsidian = 3 : 3 : 3 : 1
+	#    - Red Dwarf / Brown Dwarf (standard):           Au : Ag : Blue Ice            = 3 : 4 : 3
+	if cluster_zone == "outer_void":
+		if _is_exotic_star_system():
+			if roll < 0.30:
 				return Asteroid.AsteroidVariant.METALLIC_GOLD
-			elif roll < 0.74:
+			elif roll < 0.60:
+				return Asteroid.AsteroidVariant.METALLIC_SILVER
+			elif roll < 0.90:
 				return Asteroid.AsteroidVariant.DARK_BLUE_ICE
 			else:
 				return Asteroid.AsteroidVariant.OBSIDIAN
 		else:
-			if roll < 0.38:
-				return Asteroid.AsteroidVariant.METALLIC_SILVER
-			elif roll < 0.62:
+			if roll < 0.30:
 				return Asteroid.AsteroidVariant.METALLIC_GOLD
+			elif roll < 0.70:
+				return Asteroid.AsteroidVariant.METALLIC_SILVER
 			else:
 				return Asteroid.AsteroidVariant.DARK_BLUE_ICE
 
-	# 2. Frost Zone: Ice, Generic (Rocky), less Metallic Silver, rare Gold Metallic
-	if cluster_zone == "frost":
-		if host_planet_type == "ice" or host_planet_type == "ice_wind":
-			if roll < 0.54:
-				return Asteroid.AsteroidVariant.ICY
-			elif roll < 0.80:
-				return Asteroid.AsteroidVariant.ROCKY
-			elif roll < 0.94:
-				return Asteroid.AsteroidVariant.METALLIC_SILVER
-			else:
-				return Asteroid.AsteroidVariant.METALLIC_GOLD
+	# 2. Inner Void (same pool for all star systems):
+	#    Icy : Ag : Au : Blue Ice = 3 : 3 : 2 : 2
+	if cluster_zone == "inner_void" or is_void_cluster or cluster_zone == "void":
+		if roll < 0.30:
+			return Asteroid.AsteroidVariant.ICY
+		elif roll < 0.60:
+			return Asteroid.AsteroidVariant.METALLIC_SILVER
+		elif roll < 0.80:
+			return Asteroid.AsteroidVariant.METALLIC_GOLD
 		else:
-			# Gas Giants & general Frost orbits
-			if roll < 0.38:
-				return Asteroid.AsteroidVariant.ICY
-			elif roll < 0.72:
-				return Asteroid.AsteroidVariant.ROCKY
-			elif roll < 0.90:
-				return Asteroid.AsteroidVariant.METALLIC_SILVER
-			else:
-				return Asteroid.AsteroidVariant.METALLIC_GOLD
+			return Asteroid.AsteroidVariant.DARK_BLUE_ICE
 
-	# 3. Goldilocks Zone: Occasional Generic (Rocky), rarely Metallic Silver
-	if host_planet_type == "rocky":
-		return Asteroid.AsteroidVariant.METALLIC_SILVER if roll < 0.24 else Asteroid.AsteroidVariant.ROCKY
-	return Asteroid.AsteroidVariant.METALLIC_SILVER if roll < 0.12 else Asteroid.AsteroidVariant.ROCKY
+	# 3. Frost Zone:
+	#    Icy : Rocky : Ag : Au = 3 : 4 : 2 : 1
+	if cluster_zone == "frost":
+		if roll < 0.30:
+			return Asteroid.AsteroidVariant.ICY
+		elif roll < 0.70:
+			return Asteroid.AsteroidVariant.ROCKY
+		elif roll < 0.90:
+			return Asteroid.AsteroidVariant.METALLIC_SILVER
+		else:
+			return Asteroid.AsteroidVariant.METALLIC_GOLD
+
+	# 4. Goldilocks Zone (hard cap enforced by UniverseGenerator):
+	#    Rocky : Ag : Icy = 8 : 1 : 1
+	if roll < 0.80:
+		return Asteroid.AsteroidVariant.ROCKY
+	elif roll < 0.90:
+		return Asteroid.AsteroidVariant.METALLIC_SILVER
+	else:
+		return Asteroid.AsteroidVariant.ICY
 
 
 func _spawn_mineable_asteroids(rng: RandomNumberGenerator) -> void:
 	# Heat zone never spawns mineable asteroids
 	if cluster_zone == "radiation":
+		return
+
+	# Black Hole & Neutron Star systems only spawn mineable asteroids in Inner/Outer Void
+	var in_void: bool = (
+		is_void_cluster
+		or cluster_zone == "inner_void"
+		or cluster_zone == "outer_void"
+		or cluster_zone == "void"
+	)
+	if _is_exotic_star_system() and not in_void:
 		return
 
 	var count: int = _roll_mineable_count(rng)
@@ -199,6 +220,7 @@ func _spawn_mineable_asteroids(rng: RandomNumberGenerator) -> void:
 			asteroid.health = 40.0
 
 		asteroid.asteroid_variant = _pick_asteroid_variant(rng)
+		asteroid.system_star_type = star_type
 		asteroid.asteroid_seed = rng.randi()
 		asteroid.star_world_pos = star_world_pos
 		asteroid.position = spawn_pos

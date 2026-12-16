@@ -68,6 +68,7 @@ const VARIANT_LOOT_TABLES: Dictionary = {
 static var _variant_shader_cache: Dictionary = {}
 
 @export var asteroid_variant: AsteroidVariant = AsteroidVariant.ROCKY
+@export var system_star_type: String = "red_dwarf"
 @export_range(0.0, 1.0) var bonus_drop_chance: float = 0.50 # Chance for the +1 bonus primary resource
 
 @export var size_tier: SizeTier = SizeTier.LARGE
@@ -280,7 +281,18 @@ func generate_asteroid() -> void:
 		_mat.set_shader_parameter(&"pattern_origin_offset", pattern_origin_offset)
 		_mat.set_shader_parameter(&"art_pixel_world", float(art_pixel_size))
 	update_star_light(star_world_pos)
-	
+
+
+static func star_type_allows_ndymium(p_star_type: String) -> bool:
+	return (
+		p_star_type == "black_hole"
+		or p_star_type == "supermassive_black_hole"
+		or p_star_type == "neutron_star"
+		or p_star_type == "pulsar"
+		or p_star_type == "magnetar"
+	)
+
+
 func _assign_fixed_chunk_loot(rng: RandomNumberGenerator) -> void:
 	if is_background_decor or _chunks.is_empty():
 		return
@@ -291,17 +303,28 @@ func _assign_fixed_chunk_loot(rng: RandomNumberGenerator) -> void:
 	)
 	var tier_entry: Dictionary = variant_table.get(size_tier, variant_table[SizeTier.SMALL])
 
+	# Metallic Silver only drops Nd in Neutron Star & Black Hole systems; otherwise Si replaces Nd
+	var replace_silver_nd_with_si: bool = (
+		asteroid_variant == AsteroidVariant.METALLIC_SILVER
+		and not star_type_allows_ndymium(system_star_type)
+	)
+
 	# 1. Pre-calculate exact drops once at spawn (flat RNG before any damage occurs)
 	var bag: Array[StringName] = []
 	var fixed_map: Dictionary = tier_entry.get("fixed", {})
 	for res_type in fixed_map.keys():
+		var resolved_res: StringName = res_type as StringName
+		if replace_silver_nd_with_si and resolved_res == &"ndymium":
+			resolved_res = &"silica"
 		var qty: int = int(fixed_map[res_type])
 		for _q in range(qty):
-			bag.append(res_type as StringName)
+			bag.append(resolved_res)
 
 	var bonus_list: Array = tier_entry.get("bonus", [])
 	for bonus_var in bonus_list:
 		var bonus_res: StringName = bonus_var as StringName
+		if replace_silver_nd_with_si and bonus_res == &"ndymium":
+			bonus_res = &"silica"
 		if bonus_res != &"" and rng.randf() < bonus_drop_chance:
 			bag.append(bonus_res)
 
@@ -2134,6 +2157,7 @@ func _spawn_detached_region(
 
 	if "asteroid_variant" in self:
 		piece.set(&"asteroid_variant", get(&"asteroid_variant"))
+	piece.system_star_type = system_star_type
 
 	if _mat != null:
 		var piece_poly := piece.get_node_or_null("Polygon2D") as Polygon2D

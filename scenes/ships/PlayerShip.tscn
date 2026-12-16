@@ -2,16 +2,16 @@
 
 [ext_resource type="Script" uid="uid://b32yrmsdwhm6h" path="res://scenes/ships/player_ship.gd" id="1_56ra1"]
 [ext_resource type="Script" uid="uid://btqjl24qs6std" path="res://scenes/ships/tether_collector.gd" id="3_fslwh"]
-[ext_resource type="Texture2D" uid="uid://d2nmmhrfqsxav" path="res://assets/interceptor_64x64_strafe_sheet_576x64.png" id="4_vmtu6"]
-[ext_resource type="Texture2D" uid="uid://d3csd0bhnwf6r" path="res://assets/interceptor_64x64_strafe_normal_576x64.png" id="5_r3tre"]
+[ext_resource type="Texture2D" uid="uid://sx65x38ce15i" path="res://assets/PlayerShips/ship1_vanguard_blue_64x64_strafe_sheet_576x64.png" id="3_vmtu6"]
+[ext_resource type="Texture2D" uid="uid://b3qjokb3sfb8t" path="res://assets/PlayerShips/ship1_vanguard_blue_64x64_strafe_normal_576x64.png" id="4_r3tre"]
 [ext_resource type="Script" uid="uid://c3i2gk3tg2toj" path="res://scenes/ships/ship_thruster.gd" id="5_vmtu6"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_fpfgm"]
 radius = 25.0
 
 [sub_resource type="CanvasTexture" id="CanvasTexture_fpfgm"]
-diffuse_texture = ExtResource("4_vmtu6")
-normal_texture = ExtResource("5_r3tre")
+diffuse_texture = ExtResource("3_vmtu6")
+normal_texture = ExtResource("4_r3tre")
 texture_filter = 3
 
 [node name="PlayerShip" type="CharacterBody2D" unique_id=57422181]
@@ -33,7 +33,7 @@ rotation_smoothing_speed = 10.0
 script = ExtResource("3_fslwh")
 
 [node name="Sprite2D" type="Sprite2D" parent="." unique_id=1559649905]
-self_modulate = Color(0.5019608, 0.5411765, 0.627451, 1)
+self_modulate = Color(0.6482713, 0.7202822, 0.7202822, 1)
 light_mask = 2
 texture = SubResource("CanvasTexture_fpfgm")
 hframes = 9

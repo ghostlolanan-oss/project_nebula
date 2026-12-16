@@ -30,6 +30,7 @@ func _register_sectors_with_background(sectors: Array) -> void:
 @onready var world_container: Node2D = $WorldContainer
 @onready var player_ship: CharacterBody2D = $PlayerShip
 @onready var minimap: TextureRect = $HUD/MinimapDisplay
+@onready var pda_ui: GamePDA = $HUD/GamePDA
 
 const ASTEROID_SCENE = preload("res://asteroid.tscn")
 const CELESTIAL_BODY_SCENE = preload("res://scenes/celestial_body.tscn")
@@ -140,11 +141,18 @@ func _ready() -> void:
 	_spawn_galaxy_markers(system_records, galaxy_data["core"])
 
 	player_ship.global_position = _find_start_position()
+	if player_ship.has_method(&"reset_physics_interpolation"):
+		player_ship.reset_physics_interpolation()
 	_mark_nearby_systems_discovered()
 
 	minimap.setup_minimap(player_ship, self)
+	if pda_ui != null:
+		pda_ui.setup_pda(player_ship, self, minimap)
 
 	_setup_camera_zoom()
+	if _cam != null:
+		_cam.make_current()
+		_cam.reset_smoothing()
 	_setup_space_background()
 	_setup_host_star_layer()
 	_setup_star_light()
@@ -164,7 +172,7 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	# Do not zoom the gameplay camera while scrolling inside the full galaxy map
-	if minimap != null and minimap.has_method(&"is_expanded") and minimap.is_expanded():
+	if (minimap != null and minimap.has_method(&"is_expanded") and minimap.is_expanded()) or (pda_ui != null and pda_ui.is_pda_open()):
 		return
 
 	if event is InputEventMouseButton and event.pressed:
@@ -794,7 +802,10 @@ func _spawn_asteroid_cluster(record: Dictionary, cluster_data: Dictionary) -> vo
 	var c_zone: String = str(cluster_data.get("zone", "goldilocks"))
 	var c_planet_type: String = str(cluster_data.get("planet_type", ""))
 	var c_star_type: String = str(cluster_data.get("star_type", record.get("star_type", "red_dwarf")))
-	var is_void: bool = bool(cluster_data.get("is_void_cluster", parent_body < 0 or c_zone == "void"))
+	var is_void: bool = bool(cluster_data.get(
+		"is_void_cluster",
+		parent_body < 0 or c_zone == "void" or c_zone == "inner_void" or c_zone == "outer_void"
+	))
 	var world_pos: Vector2 = (record["world_pos"] as Vector2) + (cluster_data["pos"] as Vector2)
 
 	cluster.name = "AsteroidCluster_%d" % c_id
@@ -914,6 +925,9 @@ func _process_cluster_respawns() -> void:
 			if not new_void.is_empty():
 				active_clusters.append(new_void)
 		else:
+			# <-- Added here inside the existing else:
+			if UniverseGenerator.is_exotic_star_type(star_type):
+				continue
 			if parent_body < 0 or parent_body >= bodies.size():
 				continue
 			var planet_body: Dictionary = bodies[parent_body]

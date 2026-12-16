@@ -23,7 +23,7 @@ const SECTOR_BOUNDARY_ALLOWANCE: float = 500.0
 const MIN_SECTOR_CLEARANCE: float = ZONE_FROST_MAX + SECTOR_BOUNDARY_ALLOWANCE # 11500 px
 
 # Neighboring sector site separation (guarantees >= 12,500 px natural inscribed radius after rounding)
-const SECTOR_MIN_SEP: float = 30000.0
+const SECTOR_MIN_SEP: float = 45000.0
 
 # Curved sector corner fillet settings
 const SECTOR_INSET_FACTOR: float = 0.94
@@ -370,10 +370,21 @@ const GOLDILOCKS_ZONE_MAX_CLUSTERS: int = 3
 # Void zone asteroid cluster rules (independent of planetary orbit clusters)
 const VOID_CLUSTER_MIN_COUNT: int = 17
 const VOID_CLUSTER_MAX_COUNT: int = 23
-const VOID_CLUSTER_MIN_SEP: float = 3500.0
-const VOID_CLUSTER_MAX_SEP: float = 4500.0
+const VOID_CLUSTER_MIN_SEP: float = 5250.0            # +50% (was 3500.0)
+const VOID_CLUSTER_MAX_SEP: float = 6750.0            # +50% (was 4500.0)
+const VOID_CLUSTER_PLANET_CLUSTER_SEP: float = 3900.0 # +50% (was 2600.0)
 const VOID_CLUSTER_RADIUS: float = 820.0
 const VOID_CLUSTER_WALL_MARGIN: float = 550.0
+const VOID_INNER_OUTER_SPLIT: float = 0.50            # 0.0..0.5 = inner_void, 0.5..1.0 = outer_void
+
+func is_exotic_star_type(star_type: String) -> bool:
+	return (
+		star_type == "black_hole"
+		or star_type == "supermassive_black_hole"
+		or star_type == "neutron_star"
+		or star_type == "pulsar"
+		or star_type == "magnetar"
+	)
 
 # ---- Harmonized astronomical palette for blips / minimap ----
 const COLOR_VOID := Color("#05090f")
@@ -977,7 +988,13 @@ func _build_planetary_system(
 		bodies[planet_index]["moon_angles"] = moon_angles
 
 	# 4. Plan planetary orbit asteroid clusters AFTER all planets & moons exist
-	#    (Heat gets 0; Goldilocks hard-capped at 3 total; Frost gets 2..3, rare 4 per planet)
+	#    (Neutron stars & Black holes spawn mineable asteroids ONLY in Inner/Outer Void;
+	#     Heat gets 0; Goldilocks hard-capped at 3 total; Frost gets 2..3, rare 4 per planet)
+	if is_exotic_star_type(star_type):
+		for planet_index in planet_indices:
+			bodies[planet_index]["max_asteroid_clusters"] = 0
+		return
+
 	var goldilocks_planets_remaining: int = 0
 	for i in range(planet_indices.size()):
 		if str(placed_planets[i]["zone"]) == "goldilocks":
@@ -1852,6 +1869,38 @@ func _plan_planet_asteroid_clusters(
 		})
 
 
+func _ray_polygon_distance(dir: Vector2, local_sector_poly: PackedVector2Array, fallback_r: float = 27500.0) -> float:
+	var n: int = local_sector_poly.size()
+	if n < 3 or dir.length_squared() < 0.0001:
+		return fallback_r
+
+	var best_t: float = INF
+	for i in range(n):
+		var a: Vector2 = local_sector_poly[i]
+		var b: Vector2 = local_sector_poly[(i + 1) % n]
+		var e: Vector2 = b - a
+		var denom: float = dir.cross(e)
+		if absf(denom) < 0.00001:
+			continue
+		var t: float = a.cross(e) / denom
+		var u: float = a.cross(dir) / denom
+		if t > 0.0 and u >= -0.0001 and u <= 1.0001 and t < best_t:
+			best_t = t
+
+	return best_t if best_t < INF else fallback_r
+
+
+func _classify_void_zone(pos: Vector2, void_start: float, local_sector_poly: PackedVector2Array) -> String:
+	var r: float = pos.length()
+	if r <= 0.001:
+		return "inner_void"
+	var wall_r: float = _ray_polygon_distance(pos / r, local_sector_poly, 27500.0)
+	var inner_edge: float = void_start + 400.0
+	var outer_edge: float = maxf(wall_r - VOID_CLUSTER_WALL_MARGIN, inner_edge + 1.0)
+	var split_r: float = lerpf(inner_edge, outer_edge, VOID_INNER_OUTER_SPLIT)
+	return "inner_void" if r < split_r else "outer_void"
+
+
 func _is_valid_void_cluster_pos(
 	cand: Vector2,
 	void_start: float,
@@ -1882,12 +1931,12 @@ func _is_valid_void_cluster_pos(
 			if cand.distance_to(b_pos) < b_rad + 1650.0:
 				return false
 
-	# Keep ample spacing from planetary clusters and 3500 px minimum spacing from all other Void clusters
+	# Enlarged (+50%) spacing from other Void clusters and planetary clusters
 	for c_var in existing_clusters:
 		var c: Dictionary = c_var
 		var c_pos: Vector2 = c["pos"]
 		var is_void: bool = bool(c.get("is_void_cluster", false))
-		var min_sep: float = VOID_CLUSTER_MIN_SEP if is_void else 2600.0
+		var min_sep: float = VOID_CLUSTER_MIN_SEP if is_void else VOID_CLUSTER_PLANET_CLUSTER_SEP
 		if cand.distance_to(c_pos) < min_sep:
 			return false
 
@@ -1925,12 +1974,13 @@ func _plan_void_asteroid_clusters(
 
 	var void_positions: Array[Vector2] = []
 
-	# Phase 1: Seed initial Void cluster and grow active frontier at exact 3500..4500 px neighbor steps
-	for _seed_try in range(180):
+	# Phase 1: Seed initial Void cluster and grow active frontier at 5250..6750 px neighbor steps
+	for _seed_try in range(220):
 		var cand := Vector2(rng.randf_range(min_x, max_x), rng.randf_range(min_y, max_y))
 		if _is_valid_void_cluster_pos(cand, void_start, bodies, asteroid_clusters, local_sector_poly):
 			void_positions.append(cand)
-			_append_void_cluster(asteroid_clusters, system_seed, star_type, system_type, cand)
+			var v_zone: String = _classify_void_zone(cand, void_start, local_sector_poly)
+			_append_void_cluster(asteroid_clusters, system_seed, star_type, system_type, cand, v_zone)
 			break
 
 	var active: Array[int] = []
@@ -1942,28 +1992,30 @@ func _plan_void_asteroid_clusters(
 		var base_pos: Vector2 = void_positions[active[ai]]
 		var placed: bool = false
 
-		for _step_try in range(28):
+		for _step_try in range(32):
 			var ang: float = rng.randf() * TAU
 			var step_dist: float = rng.randf_range(VOID_CLUSTER_MIN_SEP, VOID_CLUSTER_MAX_SEP)
 			var cand: Vector2 = base_pos + Vector2.from_angle(ang) * step_dist
 			if _is_valid_void_cluster_pos(cand, void_start, bodies, asteroid_clusters, local_sector_poly):
 				void_positions.append(cand)
 				active.append(void_positions.size() - 1)
-				_append_void_cluster(asteroid_clusters, system_seed, star_type, system_type, cand)
+				var v_zone: String = _classify_void_zone(cand, void_start, local_sector_poly)
+				_append_void_cluster(asteroid_clusters, system_seed, star_type, system_type, cand, v_zone)
 				placed = true
 				break
 
 		if not placed:
 			active.remove_at(ai)
 
-	# Phase 2: Global dart-throwing across remaining pockets of the Void polygon to reach 17..23 target
-	for _fill_try in range(650):
+	# Phase 2: Global dart-throwing across remaining pockets of the Void polygon
+	for _fill_try in range(900):
 		if void_positions.size() >= target_count:
 			break
 		var cand := Vector2(rng.randf_range(min_x, max_x), rng.randf_range(min_y, max_y))
 		if _is_valid_void_cluster_pos(cand, void_start, bodies, asteroid_clusters, local_sector_poly):
 			void_positions.append(cand)
-			_append_void_cluster(asteroid_clusters, system_seed, star_type, system_type, cand)
+			var v_zone: String = _classify_void_zone(cand, void_start, local_sector_poly)
+			_append_void_cluster(asteroid_clusters, system_seed, star_type, system_type, cand, v_zone)
 
 
 func _append_void_cluster(
@@ -1971,7 +2023,8 @@ func _append_void_cluster(
 	system_seed: int,
 	star_type: String,
 	system_type: String,
-	pos: Vector2
+	pos: Vector2,
+	void_zone: String = "inner_void"
 ) -> void:
 	var c_index: int = asteroid_clusters.size()
 	asteroid_clusters.append({
@@ -1980,7 +2033,7 @@ func _append_void_cluster(
 		"seed": hash([system_seed, "void_asteroid_cluster", c_index]),
 		"parent_body": -1,
 		"planet_type": "",
-		"zone": "void",
+		"zone": void_zone, # "inner_void" or "outer_void"
 		"star_type": star_type,
 		"system_type": system_type,
 		"is_void_cluster": true,
@@ -1999,6 +2052,10 @@ func create_random_planet_cluster(
 	system_type: String = "red_dwarf_system",
 	local_sector_poly: PackedVector2Array = PackedVector2Array()
 ) -> Dictionary:
+	# Neutron stars & black holes never spawn planetary clusters
+	if is_exotic_star_type(star_type) or system_type == "neutron_star_system" or system_type == "black_hole_system":
+		return {}
+
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
 
@@ -2072,14 +2129,14 @@ func create_random_void_cluster(
 			min_y = minf(min_y, v.y)
 			max_y = maxf(max_y, v.y)
 
-	# Prefer stepping 3500..4500 px off an existing Void cluster first
+	# Prefer stepping 5250..6750 px off an existing Void cluster first
 	var existing_void_pts: Array[Vector2] = []
 	for c_var in existing_clusters:
 		var c: Dictionary = c_var
 		if bool(c.get("is_void_cluster", false)):
 			existing_void_pts.append(c["pos"] as Vector2)
 
-	for attempt in range(140):
+	for attempt in range(180):
 		var cand: Vector2
 		if attempt < 60 and not existing_void_pts.is_empty():
 			var base_pos: Vector2 = existing_void_pts[rng.randi() % existing_void_pts.size()]
@@ -2088,13 +2145,14 @@ func create_random_void_cluster(
 			cand = Vector2(rng.randf_range(min_x, max_x), rng.randf_range(min_y, max_y))
 
 		if _is_valid_void_cluster_pos(cand, void_start, bodies, existing_clusters, local_sector_poly):
+			var v_zone: String = _classify_void_zone(cand, void_start, local_sector_poly)
 			return {
 				"id": new_id,
 				"index": new_id,
 				"seed": hash([system_seed, "void_cluster_respawn", new_id, rng.randi()]),
 				"parent_body": -1,
 				"planet_type": "",
-				"zone": "void",
+				"zone": v_zone,
 				"star_type": star_type,
 				"system_type": system_type,
 				"is_void_cluster": true,
