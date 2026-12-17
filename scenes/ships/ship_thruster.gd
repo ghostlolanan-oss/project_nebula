@@ -49,6 +49,7 @@ var _bend: float = 0.0
 var _prev_forward_speed: float = 0.0
 var _prev_parent_rot: float = 0.0
 var _seed_val: float = 1.0
+var _disabled: bool = false
 
 static var _shared_light_tex: GradientTexture2D = null
 
@@ -63,9 +64,18 @@ func _ready() -> void:
 	if enable_engine_light:
 		_build_light()
 
-	var parent_2d := get_parent() as Node2D
-	if parent_2d != null:
-		_prev_parent_rot = parent_2d.global_rotation
+	var owner_ship := _resolve_owner_ship()
+	if owner_ship != null:
+		_prev_parent_rot = owner_ship.global_rotation
+
+
+func _resolve_owner_ship() -> Node2D:
+	var n: Node = get_parent()
+	while n != null:
+		if n is CharacterBody2D or n is RigidBody2D:
+			return n as Node2D
+		n = n.get_parent()
+	return get_parent() as Node2D
 
 
 func _build_visual() -> void:
@@ -123,6 +133,33 @@ func _sync_static_params() -> void:
 	_mat.set_shader_parameter("stray_glow_radius", stray_glow_radius)
 
 
+## Completely turns off thruster flame animation, particles, and glow light (for detached/shutdown engines)
+func set_thruster_disabled(disabled: bool) -> void:
+	_disabled = disabled
+	if disabled:
+		_throttle = 0.0
+		_full_speed = 0.0
+		_bend = 0.0
+		visible = false
+		set_physics_process(false)
+		if is_instance_valid(_rect):
+			_rect.visible = false
+		if is_instance_valid(_light):
+			_light.energy = 0.0
+			_light.enabled = false
+		if _mat != null:
+			_mat.set_shader_parameter("throttle", 0.0)
+			_mat.set_shader_parameter("full_speed_amount", 0.0)
+			_mat.set_shader_parameter("exhaust_bend", 0.0)
+	else:
+		visible = true
+		set_physics_process(true)
+		if is_instance_valid(_rect):
+			_rect.visible = true
+		if is_instance_valid(_light):
+			_light.enabled = true
+
+
 ## Optional manual override if you want to drive throttle/full-speed directly from player_ship.gd
 func set_thruster_state(throttle_val: float, full_speed_val: float, bend_val: float = 0.0) -> void:
 	_throttle = clampf(throttle_val, 0.0, 1.0)
@@ -132,6 +169,8 @@ func set_thruster_state(throttle_val: float, full_speed_val: float, bend_val: fl
 
 
 func _physics_process(delta: float) -> void:
+	if _disabled:
+		return
 	if preview_full_speed:
 		_throttle = 1.0
 		_full_speed = 1.0
@@ -143,10 +182,9 @@ func _physics_process(delta: float) -> void:
 		_push_runtime_uniforms()
 		return
 
-	var parent_node := get_parent()
-	if not (parent_node is Node2D):
+	var ship := _resolve_owner_ship()
+	if ship == null:
 		return
-	var ship := parent_node as Node2D
 
 	var vel := Vector2.ZERO
 	if ship is CharacterBody2D:

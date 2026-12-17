@@ -1,0 +1,130 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scenes/ships/capital_ship.gd" id="1_cap"]
+[ext_resource type="Script" path="res://scenes/ships/capital_ship_part.gd" id="2_part"]
+[ext_resource type="Script" path="res://scenes/ships/ship_thruster.gd" id="3_thr"]
+[ext_resource type="PackedScene" path="res://scenes/weapons/EnemyProjectile.tscn" id="4_proj"]
+[ext_resource type="Texture2D" path="res://assets/CapitalShips/slab_juggernaut_body_albedo.png" id="5_ba"]
+[ext_resource type="Texture2D" path="res://assets/CapitalShips/slab_juggernaut_body_normal.png" id="6_bn"]
+[ext_resource type="Texture2D" path="res://assets/CapitalShips/slab_juggernaut_thruster_albedo.png" id="7_ta"]
+[ext_resource type="Texture2D" path="res://assets/CapitalShips/slab_juggernaut_thruster_normal.png" id="8_tn"]
+[ext_resource type="Texture2D" path="res://assets/CapitalShips/slab_juggernaut_turret_dorsal_64x64_albedo.png" id="9_tda"]
+[ext_resource type="Texture2D" path="res://assets/CapitalShips/slab_juggernaut_turret_dorsal_64x64_normal.png" id="10_tdn"]
+[ext_resource type="Texture2D" path="res://assets/CapitalShips/slab_juggernaut_turret_main_72x72_albedo.png" id="11_tma"]
+[ext_resource type="Texture2D" path="res://assets/CapitalShips/slab_juggernaut_turret_main_72x72_normal.png" id="12_tmn"]
+
+[sub_resource type="CanvasTexture" id="CanvasTexture_body"]
+diffuse_texture = ExtResource("5_ba")
+normal_texture = ExtResource("6_bn")
+
+[sub_resource type="CanvasTexture" id="CanvasTexture_thr"]
+diffuse_texture = ExtResource("7_ta")
+normal_texture = ExtResource("8_tn")
+
+[sub_resource type="CanvasTexture" id="CanvasTexture_td"]
+diffuse_texture = ExtResource("9_tda")
+normal_texture = ExtResource("10_tdn")
+
+[sub_resource type="CanvasTexture" id="CanvasTexture_tm"]
+diffuse_texture = ExtResource("11_tma")
+normal_texture = ExtResource("12_tmn")
+
+[sub_resource type="RectangleShape2D" id="RectShape_body"]
+size = Vector2(122.0, 248.0)
+
+[sub_resource type="RectangleShape2D" id="RectShape_thr"]
+size = Vector2(80.0, 218.0)
+
+[node name="SlabJuggernaut" type="CharacterBody2D"]
+collision_layer = 0
+collision_mask = 0
+script = ExtResource("1_cap")
+archetype = 1
+max_speed = 82.0
+acceleration = 58.0
+turn_speed = 0.48
+preferred_range = 460.0
+turret_projectile_scene = ExtResource("4_proj")
+turret_turn_speed = 2.1
+turret_fire_cooldown = 1.25
+
+[node name="ThrusterPart" type="StaticBody2D" parent="."]
+collision_layer = 8
+collision_mask = 0
+script = ExtResource("2_part")
+part_id = &"thruster"
+role = 1
+max_hp = 170.0
+
+[node name="Sprite2D" type="Sprite2D" parent="ThrusterPart"]
+texture_filter = 1
+light_mask = 2
+texture = SubResource("CanvasTexture_thr")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="ThrusterPart"]
+position = Vector2(-49.5, 17.5)
+shape = SubResource("RectShape_thr")
+
+[node name="ThrusterLeft" type="Node2D" parent="ThrusterPart"]
+position = Vector2(-62, 122)
+script = ExtResource("3_thr")
+nozzle_width = 16.0
+flame_width = 24.0
+flame_length = 52.0
+
+[node name="ThrusterRight" type="Node2D" parent="ThrusterPart"]
+position = Vector2(-28, 120)
+script = ExtResource("3_thr")
+nozzle_width = 14.0
+flame_width = 20.0
+flame_length = 46.0
+
+[node name="BodyPart" type="StaticBody2D" parent="."]
+collision_layer = 8
+collision_mask = 0
+script = ExtResource("2_part")
+part_id = &"body"
+role = 0
+max_hp = 320.0
+
+[node name="Sprite2D" type="Sprite2D" parent="BodyPart"]
+texture_filter = 1
+light_mask = 2
+texture = SubResource("CanvasTexture_body")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="BodyPart"]
+position = Vector2(45.5, -10.5)
+shape = SubResource("RectShape_body")
+
+[node name="TurretDorsal" type="Node2D" parent="BodyPart"]
+position = Vector2(24, -62)
+z_index = 2
+
+[node name="Sprite2D" type="Sprite2D" parent="BodyPart/TurretDorsal"]
+texture_filter = 1
+light_mask = 2
+texture = SubResource("CanvasTexture_td")
+
+[node name="MuzzleLeft" type="Marker2D" parent="BodyPart/TurretDorsal"]
+position = Vector2(-6, -28)
+
+[node name="MuzzleRight" type="Marker2D" parent="BodyPart/TurretDorsal"]
+position = Vector2(6, -28)
+
+[node name="TurretMain" type="Node2D" parent="BodyPart"]
+position = Vector2(34, 12)
+z_index = 2
+
+[node name="Sprite2D" type="Sprite2D" parent="BodyPart/TurretMain"]
+texture_filter = 1
+light_mask = 2
+texture = SubResource("CanvasTexture_tm")
+
+[node name="MuzzleLeft" type="Marker2D" parent="BodyPart/TurretMain"]
+position = Vector2(-8, -30)
+
+[node name="MuzzleCenter" type="Marker2D" parent="BodyPart/TurretMain"]
+position = Vector2(0, -33)
+
+[node name="MuzzleRight" type="Marker2D" parent="BodyPart/TurretMain"]
+position = Vector2(8, -30)

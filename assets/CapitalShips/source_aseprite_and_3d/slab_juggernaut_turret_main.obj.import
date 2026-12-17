@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://dv7rh7a3tincy"
+path="res://.godot/imported/slab_juggernaut_turret_main.obj-150aaeba3302e0b5473b96b7e167ac20.mesh"
+
+[deps]
+
+files=["res://.godot/imported/slab_juggernaut_turret_main.obj-150aaeba3302e0b5473b96b7e167ac20.mesh"]
+
+source_file="res://assets/CapitalShips/source_aseprite_and_3d/slab_juggernaut_turret_main.obj"
+dest_files=["res://.godot/imported/slab_juggernaut_turret_main.obj-150aaeba3302e0b5473b96b7e167ac20.mesh", "res://.godot/imported/slab_juggernaut_turret_main.obj-150aaeba3302e0b5473b96b7e167ac20.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false

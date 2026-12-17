@@ -1,0 +1,134 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scenes/ships/capital_ship.gd" id="1_cap"]
+[ext_resource type="Script" path="res://scenes/ships/capital_ship_part.gd" id="2_part"]
+[ext_resource type="Script" path="res://scenes/ships/ship_thruster.gd" id="3_thr"]
+[ext_resource type="PackedScene" path="res://scenes/weapons/EnemyProjectile.tscn" id="4_proj"]
+[ext_resource type="Texture2D" path="res://assets/CapitalShips/stepped_slab_thruster_body_albedo.png" id="5_ca"]
+[ext_resource type="Texture2D" path="res://assets/CapitalShips/stepped_slab_thruster_body_normal.png" id="6_cn"]
+[ext_resource type="Texture2D" path="res://assets/CapitalShips/stepped_slab_turret_block_albedo.png" id="7_tba"]
+[ext_resource type="Texture2D" path="res://assets/CapitalShips/stepped_slab_turret_block_normal.png" id="8_tbn"]
+[ext_resource type="Texture2D" path="res://assets/CapitalShips/stepped_slab_shield_albedo.png" id="9_sa"]
+[ext_resource type="Texture2D" path="res://assets/CapitalShips/stepped_slab_shield_normal.png" id="10_sn"]
+[ext_resource type="Texture2D" path="res://assets/CapitalShips/stepped_slab_turret_gun_64x64_albedo.png" id="11_tga"]
+[ext_resource type="Texture2D" path="res://assets/CapitalShips/stepped_slab_turret_gun_64x64_normal.png" id="12_tgn"]
+
+[sub_resource type="CanvasTexture" id="CanvasTexture_core"]
+diffuse_texture = ExtResource("5_ca")
+normal_texture = ExtResource("6_cn")
+
+[sub_resource type="CanvasTexture" id="CanvasTexture_tb"]
+diffuse_texture = ExtResource("7_tba")
+normal_texture = ExtResource("8_tbn")
+
+[sub_resource type="CanvasTexture" id="CanvasTexture_sh"]
+diffuse_texture = ExtResource("9_sa")
+normal_texture = ExtResource("10_sn")
+
+[sub_resource type="CanvasTexture" id="CanvasTexture_tg"]
+diffuse_texture = ExtResource("11_tga")
+normal_texture = ExtResource("12_tgn")
+
+[sub_resource type="RectangleShape2D" id="RectShape_core"]
+size = Vector2(121.0, 187.0)
+
+[sub_resource type="RectangleShape2D" id="RectShape_tb"]
+size = Vector2(100.0, 92.0)
+
+[sub_resource type="RectangleShape2D" id="RectShape_sh"]
+size = Vector2(85.0, 248.0)
+
+[node name="SteppedSlab" type="CharacterBody2D"]
+collision_layer = 0
+collision_mask = 0
+script = ExtResource("1_cap")
+archetype = 2
+max_speed = 86.0
+acceleration = 60.0
+turn_speed = 0.56
+preferred_range = 420.0
+turret_projectile_scene = ExtResource("4_proj")
+turret_turn_speed = 2.4
+turret_fire_cooldown = 1.15
+
+[node name="ThrusterBodyPart" type="StaticBody2D" parent="."]
+collision_layer = 8
+collision_mask = 0
+script = ExtResource("2_part")
+part_id = &"thruster_body"
+role = 0
+max_hp = 240.0
+protected_by_shield = true
+
+[node name="Sprite2D" type="Sprite2D" parent="ThrusterBodyPart"]
+texture_filter = 1
+light_mask = 2
+texture = SubResource("CanvasTexture_core")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="ThrusterBodyPart"]
+position = Vector2(-36.0, 43.0)
+shape = SubResource("RectShape_core")
+
+[node name="ThrusterLeft" type="Node2D" parent="ThrusterBodyPart"]
+position = Vector2(-48, 132)
+script = ExtResource("3_thr")
+nozzle_width = 14.0
+flame_width = 20.0
+flame_length = 48.0
+
+[node name="ThrusterRight" type="Node2D" parent="ThrusterBodyPart"]
+position = Vector2(-10, 132)
+script = ExtResource("3_thr")
+nozzle_width = 14.0
+flame_width = 20.0
+flame_length = 48.0
+
+[node name="TurretBlockPart" type="StaticBody2D" parent="."]
+collision_layer = 8
+collision_mask = 0
+script = ExtResource("2_part")
+part_id = &"turret_block"
+role = 2
+max_hp = 150.0
+protected_by_shield = true
+
+[node name="Sprite2D" type="Sprite2D" parent="TurretBlockPart"]
+texture_filter = 1
+light_mask = 2
+texture = SubResource("CanvasTexture_tb")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="TurretBlockPart"]
+position = Vector2(-25.5, -93.5)
+shape = SubResource("RectShape_tb")
+
+[node name="TurretGun" type="Node2D" parent="TurretBlockPart"]
+position = Vector2(-30, -86)
+z_index = 2
+
+[node name="Sprite2D" type="Sprite2D" parent="TurretBlockPart/TurretGun"]
+texture_filter = 1
+light_mask = 2
+texture = SubResource("CanvasTexture_tg")
+
+[node name="MuzzleLeft" type="Marker2D" parent="TurretBlockPart/TurretGun"]
+position = Vector2(-6, -28)
+
+[node name="MuzzleRight" type="Marker2D" parent="TurretBlockPart/TurretGun"]
+position = Vector2(6, -28)
+
+[node name="ShieldPart" type="StaticBody2D" parent="."]
+collision_layer = 8
+collision_mask = 0
+script = ExtResource("2_part")
+part_id = &"shield"
+role = 3
+max_hp = 230.0
+
+[node name="Sprite2D" type="Sprite2D" parent="ShieldPart"]
+texture_filter = 1
+light_mask = 2
+texture = SubResource("CanvasTexture_sh")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="ShieldPart"]
+position = Vector2(59.0, 0.5)
+shape = SubResource("RectShape_sh")

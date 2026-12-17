@@ -793,6 +793,21 @@ func _buf_to_world(buf_pos: Vector2) -> Vector2:
 	return _iso_cam_world + Vector2((u + v) * 0.5, (v - u) * 0.5)
 
 
+func _get_star_holo_metrics(sec: Dictionary) -> Dictionary:
+	var floor_pos := _world_to_buf(sec["world_pos"]).round()
+	var star_scale_mult: float = _current_level_size_scale() * holo_star_size_scale
+	var star_type: String = str(sec["star_type"])
+	var diam: float = clampf(
+		float(HOLO_STAR_DIAMETER_BASE.get(star_type, 40.0)) * star_scale_mult,
+		12.0,
+		160.0
+	)
+	var lift: float = roundf(diam * 0.52) + (4.0 if _galaxy_zoom_level >= 1 else 2.0)
+	var center := floor_pos + Vector2(0.0, -lift)
+	var top := center + Vector2(0.0, -roundf(diam * 0.46))
+	return {"floor": floor_pos, "center": center, "top": top, "diam": diam}
+
+
 func _update_hover(buf_mouse: Vector2) -> void:
 	_hovered_planet_key = ""
 	_hovered_planet_info = {}
@@ -815,9 +830,24 @@ func _update_hover(buf_mouse: Vector2) -> void:
 			_hovered_planet_key = str(best_entry["key"])
 			_hovered_planet_info = best_entry.duplicate()
 
-	# 2. Sector polygon hover
-	var world_mouse := _buf_to_world(buf_mouse)
+	# 2. Floating star hover (checked before sector polygons so lifted stars always hit cleanly)
 	_hover_sector_idx = -1
+	var best_star_dist_sq := INF
+	for i in range(_sectors.size()):
+		if _sector_vis[i] == VIS_FOG:
+			continue
+		var m := _get_star_holo_metrics(_sectors[i])
+		var star_c: Vector2 = m["center"]
+		var hit_r: float = maxf(float(m["diam"]) * 0.55, 10.0)
+		var d_sq := buf_mouse.distance_squared_to(star_c)
+		if d_sq <= hit_r * hit_r and d_sq < best_star_dist_sq:
+			best_star_dist_sq = d_sq
+			_hover_sector_idx = i
+	if _hover_sector_idx >= 0:
+		return
+
+	# 3. Sector polygon hover
+	var world_mouse := _buf_to_world(buf_mouse)
 	for i in range(_sectors.size()):
 		if _sector_vis[i] == VIS_FOG:
 			continue
@@ -1573,45 +1603,37 @@ func _on_hud_draw() -> void:
 	var map_clip := Rect2(3.0, float(header_h + 2), float(w - 6), float(h - header_h - 5))
 	var active_seed := _get_active_seed()
 
-	for i in range(_sectors.size()):
-		var vis: int = _sector_vis[i]
-		if vis == VIS_FOG:
-			continue
-		var sec: Dictionary = _sectors[i]
-		var is_active: bool = (int(sec["system_seed"]) == active_seed)
-		var is_hovered: bool = (i == _hover_sector_idx)
-		var is_special: bool = bool(sec["is_core"]) or str(sec["star_type"]) == "jump_gate"
-
-		if not (is_active or is_hovered or (is_special and vis == VIS_DISCOVERED)):
-			continue
-
-		var sp := _world_to_buf(sec["world_pos"]).round()
-		if not map_clip.grow(-6.0).has_point(sp):
-			continue
-
-		var pin_col := COL_ACTIVE_LINE if is_active else (COL_TEXT_YELLOW if is_hovered else COL_FRAME)
-		var stem_h := 24 if _galaxy_zoom_level >= 1 else 16
-		_draw_holo_flag_pin(_hud_canvas, sp, stem_h, str(sec["name"]), pin_col, vis == VIS_DISCOVERED, map_clip)
-
-	if _hover_sector_idx >= 0 and _hover_sector_idx < _sectors.size() and ship_ref != null and _hovered_planet_key == "":
+	if _hover_sector_idx >= 0 and _hover_sector_idx < _sectors.size() and _hovered_planet_key == "":
 		var target_sec: Dictionary = _sectors[_hover_sector_idx]
 		var vis: int = _sector_vis[_hover_sector_idx]
-		var tp := _world_to_buf(target_sec["world_pos"]).round()
-		var sp := _world_to_buf(ship_ref.global_position).round()
+		if vis != VIS_FOG:
+			var m := _get_star_holo_metrics(target_sec)
+			var tp: Vector2 = m["floor"]
+			var star_c: Vector2 = m["center"]
+			var star_top: Vector2 = m["top"]
+			var s_diam: float = float(m["diam"])
+			var is_active: bool = (int(target_sec["system_seed"]) == active_seed)
 
-		if map_clip.has_point(tp):
-			var reticle_r := (14 if _galaxy_zoom_level >= 1 else 9) + int(roundf(sin(_time * 4.5)))
-			var reticle_col := COL_ACTIVE_LINE if vis == VIS_DISCOVERED else COL_FRAME
-			_draw_pixel_corner_brackets(
-				_hud_canvas,
-				Rect2(tp.x - reticle_r, tp.y - reticle_r, reticle_r * 2 + 1, reticle_r * 2 + 1),
-				4,
-				reticle_col,
-				2
-			)
+			if map_clip.has_point(star_c):
+				var reticle_r: float = roundf(s_diam * 0.55) + 4.0 + roundf(sin(_time * 4.5))
+				var reticle_col := COL_ACTIVE_LINE if vis == VIS_DISCOVERED else COL_FRAME
+				_draw_pixel_corner_brackets(
+					_hud_canvas,
+					Rect2(star_c.x - reticle_r, star_c.y - reticle_r, reticle_r * 2.0, reticle_r * 2.0),
+					4,
+					reticle_col,
+					2
+				)
 
-		if vis == VIS_NEIGHBOR:
-			_draw_marching_pixel_route(_hud_canvas, sp, tp, map_clip)
+			if map_clip.grow(-4.0).has_point(star_top):
+				var pin_col := COL_ACTIVE_LINE if is_active else COL_TEXT_YELLOW
+				var stem_h := 16 if _galaxy_zoom_level >= 1 else 12
+				_draw_holo_flag_pin(_hud_canvas, star_top, stem_h, str(target_sec["name"]), pin_col, vis == VIS_DISCOVERED, map_clip)
+
+			if vis == VIS_NEIGHBOR and ship_ref != null:
+				var sp := _world_to_buf(ship_ref.global_position).round()
+				_draw_marching_pixel_route(_hud_canvas, sp, tp, map_clip)
+
 
 	if _galaxy_zoom_level >= 1 and _hovered_planet_info.has("draw_pos"):
 		var dp: Vector2 = _hovered_planet_info["draw_pos"]

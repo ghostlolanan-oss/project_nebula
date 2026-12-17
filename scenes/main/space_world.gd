@@ -93,6 +93,25 @@ const GALAXY_MARKER_SIZE: float = 6000.0
 @export var max_active_raiders: int = 3 # Set to 0 for unlimited
 @export var spawn_raider_on_start: bool = false
 
+@export_group("Dogfighter Spawning")
+@export var swift_fang_scene: PackedScene = preload("res://scenes/ships/SwiftFang.tscn")
+@export var blood_hawk_scene: PackedScene = preload("res://scenes/ships/BloodHawk.tscn")
+@export var spawn_dogfighters_on_start: bool = true
+@export var dogfighter_spawn_radius_min: float = 12600.0
+@export var dogfighter_spawn_radius_max: float = 14200.0
+@export var dogfighter_spawn_interval: float = 120.0
+@export var max_active_dogfighters: int = 4
+
+@export_group("Capital Ship Spawning")
+@export var iron_hammer_scene: PackedScene = preload("res://scenes/ships/IronHammerSiege.tscn")
+@export var slab_juggernaut_scene: PackedScene = preload("res://scenes/ships/SlabJuggernaut.tscn")
+@export var stepped_slab_scene: PackedScene = preload("res://scenes/ships/SteppedSlab.tscn")
+@export var spawn_capital_ships_on_start: bool = false
+@export var capital_spawn_radius_min: float = 700.0
+@export var capital_spawn_radius_max: float = 950.0
+@export var max_active_capital_ships: int = 3
+@export var enable_capital_debug_hotkeys: bool = true
+
 var galaxy_data: Dictionary = {}
 var system_records: Array = []
 var galaxy_markers: Array[Node2D] = []
@@ -161,6 +180,8 @@ func _ready() -> void:
 	_update_streaming()
 	_update_background_host_stars()
 	_setup_raider_spawner()
+	_setup_dogfighter_spawner()
+	_setup_capital_ship_spawner()
 
 	print(
 		"Galaxy generated (%s): %d sectors" % [
@@ -184,6 +205,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		step_zoom(1)
 	elif event.is_action_pressed("zoom_out"):
 		step_zoom(-1)
+
+	if enable_capital_debug_hotkeys and event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_1:
+				_spawn_capital_ship_near_player(iron_hammer_scene, true)
+			KEY_2:
+				_spawn_capital_ship_near_player(slab_juggernaut_scene, true)
+			KEY_3:
+				_spawn_capital_ship_near_player(stepped_slab_scene, true)
+			KEY_4:
+				_clear_capital_ships()
 
 
 func _process(delta: float) -> void:
@@ -1286,6 +1318,109 @@ func _spawn_sickle_raider_near_player() -> void:
 	raider.global_position = spawn_pos
 	# Face the player on spawn (matches -Y forward orientation)
 	raider.rotation = (player.global_position - spawn_pos).angle() + PI * 0.5
+
+
+func _setup_dogfighter_spawner() -> void:
+	var spawn_timer := Timer.new()
+	spawn_timer.name = "DogfighterSpawnTimer"
+	spawn_timer.wait_time = dogfighter_spawn_interval
+	spawn_timer.one_shot = false
+	spawn_timer.autostart = true
+	spawn_timer.timeout.connect(_spawn_random_dogfighter_near_player)
+	add_child(spawn_timer)
+
+	if spawn_dogfighters_on_start:
+		call_deferred(&"_spawn_test_dogfighter_pair")
+
+
+func _spawn_test_dogfighter_pair() -> void:
+	var base_angle := randf() * TAU
+	_spawn_dogfighter_near_player(swift_fang_scene, base_angle)
+	_spawn_dogfighter_near_player(blood_hawk_scene, base_angle + PI * 0.72)
+
+
+func _spawn_random_dogfighter_near_player() -> void:
+	var scene: PackedScene = swift_fang_scene if randf() < 0.55 else blood_hawk_scene
+	_spawn_dogfighter_near_player(scene, randf() * TAU)
+
+
+func _spawn_dogfighter_near_player(scene: PackedScene, spawn_angle: float) -> void:
+	if scene == null:
+		return
+
+	if max_active_dogfighters > 0:
+		var live_df := 0
+		for n in get_tree().get_nodes_in_group("enemies"):
+			if n is Dogfighter:
+				live_df += 1
+		if live_df >= max_active_dogfighters:
+			return
+
+	var player := _get_player_ship()
+	if player == null:
+		return
+
+	var dist := randf_range(dogfighter_spawn_radius_min, dogfighter_spawn_radius_max)
+	var spawn_pos := player.global_position + Vector2.RIGHT.rotated(spawn_angle) * dist
+
+	var fighter := scene.instantiate() as Node2D
+	add_child(fighter)
+	fighter.global_position = spawn_pos
+	fighter.rotation = (player.global_position - spawn_pos).angle() + PI * 0.5
+
+
+func _setup_capital_ship_spawner() -> void:
+	if spawn_capital_ships_on_start:
+		call_deferred(&"_spawn_capital_ship_near_player", slab_juggernaut_scene, true)
+
+
+func _spawn_capital_ship_near_player(scene: PackedScene, spawn_ahead: bool = false) -> CapitalShip:
+	if scene == null:
+		return null
+
+	if max_active_capital_ships > 0 and get_tree().get_nodes_in_group(&"capital_ships").size() >= max_active_capital_ships:
+		print("[CapitalShip] Cap reached (%d). Press 4 to clear." % max_active_capital_ships)
+		return null
+
+	var player := _get_player_ship()
+	if player == null:
+		return null
+
+	var dist := randf_range(capital_spawn_radius_min, capital_spawn_radius_max)
+	var dir := (-player.global_transform.y) if spawn_ahead else Vector2.RIGHT.rotated(randf() * TAU)
+	var spawn_pos := player.global_position + dir * dist
+
+	var cap := scene.instantiate() as CapitalShip
+	add_child(cap)
+	cap.global_position = spawn_pos
+	cap.rotation = (player.global_position - spawn_pos).angle() + PI * 0.5
+
+	# Temporary console hooks so Iron Hammer Siege weapons can be verified before plugging projectiles in
+	cap.railgun_fire_requested.connect(_on_iron_hammer_railgun)
+	cap.side_missile_requested.connect(_on_iron_hammer_missile)
+	cap.ship_destroyed.connect(func(s: CapitalShip) -> void:
+		print("[CapitalShip] Destroyed: ", s.name)
+	)
+	print("[CapitalShip] Spawned %s at %s" % [cap.name, str(spawn_pos.round())])
+	return cap
+
+
+func _clear_capital_ships() -> void:
+	for node in get_tree().get_nodes_in_group(&"capital_ships"):
+		if is_instance_valid(node):
+			node.queue_free()
+	for part in get_tree().get_nodes_in_group(&"capital_ship_parts"):
+		if is_instance_valid(part):
+			part.queue_free()
+	print("[CapitalShip] Cleared all capital ships & detached parts.")
+
+
+func _on_iron_hammer_railgun(ship: CapitalShip, muzzle_pos: Vector2, aim_dir: Vector2) -> void:
+	print("[%s] RAILGUN FIRE from %s dir=%s" % [ship.name, str(muzzle_pos.round()), str(aim_dir.snappedf(0.01))])
+
+
+func _on_iron_hammer_missile(ship: CapitalShip, muzzle_pos: Vector2, launch_dir: Vector2, target: Node2D) -> void:
+	print("[%s] SIDE MISSILE from %s dir=%s target=%s" % [ship.name, str(muzzle_pos.round()), str(launch_dir.snappedf(0.01)), target.name if target != null else "none"])
 
 
 func _get_player_ship() -> Node2D:

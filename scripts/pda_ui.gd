@@ -60,6 +60,13 @@ const PROJECTILE_IDS: Array[StringName] = [&"plasma", &"nuke", &"slugs", &"ion_c
 @export var hud_toggle_action: StringName = &"open_inventory"
 @export var map_toggle_action: StringName = &"open_galaxy_map"
 
+@export_group("Planet Topo Map")
+@export_range(32.0, 256.0, 2.0) var topo_pixels: float = 96.0
+@export_range(3, 10, 1) var topo_contour_shells: int = 6
+@export_range(0.01, 0.14, 0.002) var topo_relief_height: float = 0.074
+@export_range(0.5, 2.0, 0.05) var topo_line_thickness: float = 1.0
+@export_range(0.0, 1.0, 0.02) var topo_circle_rim_alpha: float = 0.40
+
 # Cosmetic projectile & meter values (ready to wire into weapons/fuel/health later)
 var projectile_counts: Dictionary = {
 	&"plasma": 24,
@@ -1298,41 +1305,59 @@ func _apply_topo_planet_uniforms() -> void:
 	var p_type: String = str(_inspected_planet.get("type", "earth"))
 	var raw_seed: int = int(_inspected_planet.get("seed", 4123))
 
-	# Derive the exact same base_seed range (1.5..85.0) as celestial_body.gd!
+	# Exact same seed & axial tilt RNG sequence as celestial_body.gd!
 	var rng := RandomNumberGenerator.new()
 	rng.seed = raw_seed
 	var shader_seed: float = rng.randf_range(1.5, 85.0)
+	var planet_tilt: float = rng.randf_range(0.0, TAU)
 
+	var anim_mult: float = 1.0
+	if UniverseGenerator != null and UniverseGenerator.has_method(&"get_body_render_config"):
+		var cfg: Dictionary = UniverseGenerator.get_body_render_config(p_type)
+		anim_mult = maxf(float(cfg.get("anim_speed", 1.0)), 0.0)
+	var eff_roll_speed: float = 0.015 * anim_mult
+
+	# Single signature color per planet (exact match to minimap & galaxy map palette)
 	var mode := 0
-	var c_low := Color("#4c3a94")
-	var c_mid := Color("#b98eff")
-	var c_high := Color("#f7d154")
+	var p_col := Color("#48c98e")
 	match p_type:
 		"earth", "earth_like":
-			mode = 0; c_low = Color("#24596e"); c_mid = Color("#48c98e"); c_high = Color("#f7d154")
+			mode = 0; p_col = Color("#48c98e")
 		"purple_earth":
-			mode = 0; c_low = Color("#4a2d7d"); c_mid = Color("#be86f7"); c_high = Color("#f7d154")
-		"rocky", "mercury_like", "moon":
-			mode = 1; c_low = Color("#4e3666"); c_mid = Color("#d99a62"); c_high = Color("#ffe599")
+			mode = 0; p_col = Color("#be86f7")
+		"rocky", "mercury_like":
+			mode = 1; p_col = Color("#d99a62")
+		"moon":
+			mode = 1; p_col = Color("#a2a8c2")
 		"desert":
-			mode = 2; c_low = Color("#634426"); c_mid = Color("#ebc060"); c_high = Color("#fff2b2")
-		"lava", "lava_veins":
-			mode = 3; c_low = Color("#592238"); c_mid = Color("#ed5c3b"); c_high = Color("#f7d154")
-		"ice", "ice_wind":
-			mode = 4; c_low = Color("#2c4a7d"); c_mid = Color("#7cdcf5"); c_high = Color("#f2ecff")
+			mode = 2; p_col = Color("#ebc060")
+		"lava":
+			mode = 3; p_col = Color("#ed5c3b")
+		"lava_veins":
+			mode = 3; p_col = Color("#f57442")
+		"ice":
+			mode = 4; p_col = Color("#7cdcf5")
+		"ice_wind":
+			mode = 4; p_col = Color("#a4e6ff")
 		"uranium":
-			mode = 5; c_low = Color("#2c4e4a"); c_mid = Color("#76e85c"); c_high = Color("#f7f27e")
-		"gas_giant", "gas_giant_vortex":
-			mode = 6; c_low = Color("#4c2e78"); c_mid = Color("#c686f2"); c_high = Color("#f7d154")
+			mode = 5; p_col = Color("#76e85c")
+		"gas_giant":
+			mode = 6; p_col = Color("#c686f2")
+		"gas_giant_vortex":
+			mode = 6; p_col = Color("#8f6ef5")
 
-	_topo_mat.set_shader_parameter(&"pixels", 220.0)
+	_topo_mat.set_shader_parameter(&"pixels", topo_pixels)
+	_topo_mat.set_shader_parameter(&"contour_shells", topo_contour_shells)
+	_topo_mat.set_shader_parameter(&"relief_height", topo_relief_height)
+	_topo_mat.set_shader_parameter(&"line_thickness", topo_line_thickness)
+	_topo_mat.set_shader_parameter(&"circle_rim_alpha", topo_circle_rim_alpha)
 	_topo_mat.set_shader_parameter(&"seed", shader_seed)
+	_topo_mat.set_shader_parameter(&"rotation", planet_tilt)
+	_topo_mat.set_shader_parameter(&"roll_speed", eff_roll_speed)
+	_topo_mat.set_shader_parameter(&"use_engine_time", true)
 	_topo_mat.set_shader_parameter(&"planet_mode", mode)
 	_topo_mat.set_shader_parameter(&"has_ring", bool(_inspected_planet.get("has_ring", false)))
-	_topo_mat.set_shader_parameter(&"topo_low", c_low)
-	_topo_mat.set_shader_parameter(&"topo_mid", c_mid)
-	_topo_mat.set_shader_parameter(&"topo_high", c_high)
-
+	_topo_mat.set_shader_parameter(&"planet_color", p_col)
 
 # --------------------------------------------------
 # ICONS & COMPACT STYLE HELPERS

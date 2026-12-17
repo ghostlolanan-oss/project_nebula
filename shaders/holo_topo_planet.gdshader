@@ -1,64 +1,71 @@
 shader_type canvas_item;
 
 // ============================================================================
-// PDA Holographic Topographic Planet Map Shader (gl_compatibility safe)
-// Uses the exact planet shader seed + planet_mode to project 3D terrain
-// elevation contours, crater rings, tectonic ridges, or gas bands onto a
-// rotating holographic globe matching the Light Purple + Solar Yellow PDA.
-//
-// planet_mode:
-//   0 = Earth / Purple Earth (continents + mountain spines + polar contours)
-//   1 = Rocky / Moon (crater basins + rille scarps)
-//   2 = Desert (wind-carved dune ridges + canyon mesas)
-//   3 = Lava / Lava Veins (ridged tectonic fissures + volcanic calderas)
-//   4 = Ice / Ice Wind (fractured glacial plates + cryo crevasses)
-//   5 = Uranium (crystalline ridged spires + irradiated basins)
-//   6 = Gas Giant / Vortex (zonal jet bands + storm eye vortex contours)
+// PDA Clean Pixel-Art 3D Topographic Planet Shader (gl_compatibility safe)
+// - Single flat signature color per planet (stepped depth shading only, zero hue shift)
+// - Zero glow, zero Fresnel bloom, zero lat/lon wireframe grid, zero vertex dots
+// - Disjoint 3D stacked topographic islands protruding radially off a rotating
+//   sphere inside a crisp 1-pixel circular boundary
+// - Locked to planet_v2 axial tilt (`rotation`) and Y-axis spin (`TIME * roll_speed`)
 // ============================================================================
 
-uniform float pixels : hint_range(64.0, 512.0) = 240.0;
+group_uniforms Pixel_And_Relief;
+uniform float pixels : hint_range(32.0, 256.0, 2.0) = 96.0;
+uniform int contour_shells : hint_range(3, 10) = 6;
+uniform float relief_height : hint_range(0.01, 0.14) = 0.09;
+uniform float base_sphere_radius : hint_range(0.20, 0.44) = 0.385;
+uniform float line_thickness : hint_range(0.5, 2.0) = 1.0;
+uniform float circle_rim_alpha : hint_range(0.0, 1.0) = 0.40;
+uniform float alpha_mult : hint_range(0.0, 1.0) = 1.0;
+
+group_uniforms Planet_Sync;
 uniform float seed : hint_range(1.0, 100.0) = 4.1;
+// planet_mode: 0=Earth/PurpleEarth, 1=Rocky/Moon, 2=Desert, 3=Lava, 4=Ice, 5=Uranium, 6=GasGiant
 uniform int planet_mode : hint_range(0, 6) = 0;
+uniform float rotation : hint_range(0.0, 6.283185) = 0.32;
+uniform float roll_speed : hint_range(-0.5, 0.5) = 0.015;
+uniform bool use_engine_time = true;
 uniform float time_val = 0.0;
-uniform float spin_speed = 0.14;
-uniform float tilt_x = 0.34;
 uniform bool has_ring = false;
 
-// Unified PDA + Planet Accent Holographic Palette
-uniform vec4 bg_tint : source_color = vec4(0.07, 0.05, 0.14, 0.88);
-uniform vec4 grid_color : source_color = vec4(0.55, 0.42, 0.84, 0.42);
-uniform vec4 topo_low : source_color = vec4(0.42, 0.32, 0.78, 1.0);
-uniform vec4 topo_mid : source_color = vec4(0.73, 0.56, 1.00, 1.0);
-uniform vec4 topo_high : source_color = vec4(0.97, 0.82, 0.33, 1.0);
-uniform vec4 rim_color : source_color = vec4(0.86, 0.74, 1.00, 1.0);
+group_uniforms Single_Planet_Color;
+uniform vec4 planet_color : source_color = vec4(0.282, 0.788, 0.557, 1.0); // #48c98e
 
-const float PI_VAL = 3.14159265359;
-const float TAU_VAL = 6.28318530718;
-
-float hash31(vec3 p, float s) {
-	p = fract(p * 0.1031 + vec3(s * 0.137, s * 0.293, s * 0.419));
-	p += dot(p, p.yzx + 33.33);
-	return fract((p.x + p.y) * p.z);
+vec2 rot2(vec2 v, float a) {
+	float c = cos(a);
+	float s = sin(a);
+	return mat2(vec2(c, -s), vec2(s, c)) * v;
 }
 
-vec3 hash33(vec3 p, float s) {
-	p = fract(p * vec3(0.1031, 0.1030, 0.0973) + vec3(s * 0.173, s * 0.311, s * 0.487));
-	p += dot(p, p.yxz + 33.33);
-	return fract((p.xxy + p.yxx) * p.zyx);
+vec3 rotate_y(vec3 v, float a) {
+	float s = sin(a);
+	float c = cos(a);
+	return vec3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
 }
 
-float noise3d(vec3 p, float s) {
+vec3 to_planet_space(vec3 n, float tilt_ang, float spin_ang) {
+	vec3 tilted = vec3(rot2(n.xy, tilt_ang), n.z);
+	return rotate_y(tilted, spin_ang);
+}
+
+float hash13(vec3 p3) {
+	p3 = fract(p3 * 0.1031);
+	p3 += dot(p3, p3.zyx + 31.32);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float noise3d(vec3 p) {
 	vec3 i = floor(p);
 	vec3 f = fract(p);
-	vec3 u = f * f * (3.0 - 2.0 * f);
-	float n000 = hash31(i + vec3(0.0, 0.0, 0.0), s);
-	float n100 = hash31(i + vec3(1.0, 0.0, 0.0), s);
-	float n010 = hash31(i + vec3(0.0, 1.0, 0.0), s);
-	float n110 = hash31(i + vec3(1.0, 1.0, 0.0), s);
-	float n001 = hash31(i + vec3(0.0, 0.0, 1.0), s);
-	float n101 = hash31(i + vec3(1.0, 0.0, 1.0), s);
-	float n011 = hash31(i + vec3(0.0, 1.0, 1.0), s);
-	float n111 = hash31(i + vec3(1.0, 1.0, 1.0), s);
+	vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+	float n000 = hash13(i + vec3(0.0, 0.0, 0.0));
+	float n100 = hash13(i + vec3(1.0, 0.0, 0.0));
+	float n010 = hash13(i + vec3(0.0, 1.0, 0.0));
+	float n110 = hash13(i + vec3(1.0, 1.0, 0.0));
+	float n001 = hash13(i + vec3(0.0, 0.0, 1.0));
+	float n101 = hash13(i + vec3(1.0, 0.0, 1.0));
+	float n011 = hash13(i + vec3(0.0, 1.0, 1.0));
+	float n111 = hash13(i + vec3(1.0, 1.0, 1.0));
 	float nx00 = mix(n000, n100, u.x);
 	float nx10 = mix(n010, n110, u.x);
 	float nx01 = mix(n001, n101, u.x);
@@ -66,202 +73,181 @@ float noise3d(vec3 p, float s) {
 	return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
 }
 
-float fbm3(vec3 p, float s) {
-	float v = 0.0;
-	float a = 0.52;
-	for (int i = 0; i < 4; i++) {
-		v += a * noise3d(p, s + float(i) * 3.7);
-		p = p * 2.03 + vec3(4.1, -2.7, 3.3);
-		a *= 0.5;
-	}
-	return v;
+float smooth_fbm3(vec3 p) {
+	float n1 = noise3d(p);
+	vec3 p2 = vec3(
+		(0.80 * p.x + 0.48 * p.y + 0.36 * p.z) * 1.92 + 3.1,
+		(-0.60 * p.x + 0.64 * p.y + 0.48 * p.z) * 1.92 - 2.3,
+		(-0.60 * p.y + 0.80 * p.z) * 1.92 + 1.7
+	);
+	float n2 = noise3d(p2);
+	return n1 * 0.72 + n2 * 0.28;
 }
 
-float ridged3(vec3 p, float s) {
-	float v = 0.0;
-	float a = 0.55;
-	for (int i = 0; i < 3; i++) {
-		float n = 1.0 - abs(noise3d(p, s + float(i) * 5.3) * 2.0 - 1.0);
-		v += a * n * n;
-		p = p * 2.12 + vec3(-3.2, 5.1, 1.9);
-		a *= 0.48;
-	}
-	return v;
-}
-
-// 3D spherical crater field (for Rocky / Moon / Volcanic calderas)
-float crater_height(vec3 p, float scale, float s) {
-	vec3 q = p * scale;
-	vec3 cell = floor(q);
-	float best_h = 0.0;
-	for (int z = -1; z <= 1; z++) {
-		for (int y = -1; y <= 1; y++) {
-			for (int x = -1; x <= 1; x++) {
-				vec3 c = cell + vec3(float(x), float(y), float(z));
-				vec3 rnd = hash33(c, s + 19.0);
-				if (rnd.z > 0.48) continue;
-				vec3 pt = c + 0.2 + 0.6 * rnd;
-				float d = length(q - pt);
-				float r = 0.26 + 0.22 * hash31(c + vec3(7.0), s + 41.0);
-				if (d < r * 1.32) {
-					float u = d / max(r, 0.01);
-					if (u < 1.0) {
-						best_h -= (1.0 - u * u) * 0.42;
-					} else {
-						float rt = (u - 1.0) / 0.32;
-						best_h += sin(rt * PI_VAL) * 0.22;
-					}
-				}
-			}
-		}
-	}
-	return best_h;
-}
-
-float eval_elevation(vec3 sp, float s) {
+// High-threshold sculptural elevation produces cleanly separated, disjoint floating islands
+float eval_disjoint_elev(vec3 sp, float s) {
+	vec3 s_off = vec3(s * 3.7, s * 6.1, s * 2.9);
 	if (planet_mode == 0) {
-		// Earth / Purple Earth: continents + mountain spines + polar shelves
-		vec3 w = vec3(fbm3(sp * 1.8 + vec3(2.3), s), fbm3(sp * 1.8 - vec3(4.1), s + 9.0), 0.0) * 0.45;
-		float cont = fbm3((sp + w) * 2.3, s);
-		float mtn = ridged3(sp * 4.4, s + 17.0) * smoothstep(0.48, 0.72, cont) * 0.38;
-		float pole = smoothstep(0.76, 0.94, abs(sp.y)) * 0.22;
-		return clamp(cont + mtn + pole, 0.0, 1.0);
+		// Earth / Purple Earth: distinct continent islands & peaks
+		float c = smooth_fbm3(sp * 1.65 + s_off);
+		float m = noise3d(sp * 2.45 + vec3(-s_off.x * 0.6, s_off.y * 0.6, s_off.z * 0.6));
+		float cont = smoothstep(0.50, 0.79, c);
+		float peak = pow(clamp(m, 0.0, 1.0), 2.0) * smoothstep(0.50, 0.75, c) * 0.62;
+		return clamp(cont * 0.62 + peak, 0.0, 1.0);
 	} else if (planet_mode == 1) {
-		// Rocky / Moon: undulating highlands + recessed crater basins & rims
-		float base = fbm3(sp * 2.4, s) * 0.65 + 0.22;
-		float cr = crater_height(sp, 3.2, s);
-		return clamp(base + cr, 0.0, 1.0);
+		// Rocky / Moon: isolated crater domes & highlands
+		float b = smooth_fbm3(sp * 1.60 + s_off);
+		float c2 = noise3d(sp * 2.30 + vec3(s_off.x * 0.5, -s_off.y * 0.5, s_off.z * 0.5));
+		float d_rim = (c2 - 0.66) / 0.13;
+		float rim = exp(-d_rim * d_rim) * 0.66;
+		return clamp(smoothstep(0.52, 0.78, b) * 0.46 + rim * smoothstep(0.42, 0.64, b), 0.0, 1.0);
 	} else if (planet_mode == 2) {
-		// Desert: wind-swept dune ridges + canyon mesas
-		vec3 dp = vec3(sp.x * 2.2, sp.y * 4.8, sp.z * 2.2);
-		float dunes = fbm3(dp, s) * 0.55 + ridged3(sp * 3.6, s + 11.0) * 0.38;
-		return clamp(dunes, 0.0, 1.0);
+		// Desert: isolated dune ridge clusters & stepped mesas
+		vec3 dp = vec3(sp.x * 1.55, sp.y * 2.50, sp.z * 1.55) + s_off;
+		float d = smooth_fbm3(dp);
+		float mesa = smoothstep(0.54, 0.80, noise3d(sp * 2.15 - s_off * 0.4)) * 0.56;
+		return clamp(smoothstep(0.50, 0.78, d) * 0.50 + mesa, 0.0, 1.0);
 	} else if (planet_mode == 3) {
-		// Lava / Lava Veins: deep glowing tectonic trenches + volcanic ridges
-		float rdg = ridged3(sp * 3.1, s);
-		float cald = crater_height(sp, 2.6, s + 7.0) * 0.6;
-		return clamp(rdg * 0.85 + cald + 0.12, 0.0, 1.0);
+		// Lava / Lava Veins: disjoint volcanic ridges & calderas
+		float b = smooth_fbm3(sp * 1.55 + s_off);
+		float r = 1.0 - abs(noise3d(sp * 2.05 + vec3(-s_off.x * 0.4, s_off.y * 0.4, -s_off.z * 0.4)) * 2.0 - 1.0);
+		float spine = pow(clamp(r, 0.0, 1.0), 3.0) * smoothstep(0.46, 0.70, b) * 0.82;
+		return clamp(smoothstep(0.54, 0.80, b) * 0.44 + spine, 0.0, 1.0);
 	} else if (planet_mode == 4) {
-		// Ice / Ice Wind: sharp fractured ice shelves + cryo-crevasses
-		float shelf = fbm3(sp * 2.1, s);
-		float crack = ridged3(sp * 4.2, s + 21.0);
-		return clamp(shelf * 0.52 + crack * 0.48, 0.0, 1.0);
+		// Ice / Ice Wind: disjoint floating glacial plateaus & cryo peaks
+		float b = smooth_fbm3(sp * 1.60 + s_off);
+		float p = noise3d(sp * 2.35 + vec3(s_off.x * 0.3, -s_off.y * 0.7, s_off.z * 0.5));
+		return clamp(smoothstep(0.50, 0.77, b) * 0.56 + pow(clamp(p, 0.0, 1.0), 2.2) * smoothstep(0.48, 0.74, b) * 0.58, 0.0, 1.0);
 	} else if (planet_mode == 5) {
-		// Uranium: high-contrast crystalline ridges & basins
-		float spire = ridged3(sp * 3.8, s + 5.0);
-		float base = fbm3(sp * 2.8, s);
-		return clamp(spire * 0.68 + base * 0.36, 0.0, 1.0);
+		// Uranium: isolated crystalline spire clusters
+		float b = smooth_fbm3(sp * 1.65 + s_off);
+		float r = 1.0 - abs(noise3d(sp * 2.35 + s_off * 0.5) * 2.0 - 1.0);
+		return clamp(smoothstep(0.52, 0.78, b) * 0.46 + pow(clamp(r, 0.0, 1.0), 2.6) * smoothstep(0.45, 0.70, b) * 0.72, 0.0, 1.0);
 	} else {
-		// Gas Giant / Vortex: zonal jet bands + swirling vortex storm contour
-		float warp = fbm3(sp * 3.0, s) * 0.38;
-		float bands = sin((sp.y * 9.5 + warp * 5.2) + seed) * 0.5 + 0.5;
-		float storm_d = length(sp - normalize(vec3(0.45, 0.18, 0.86)));
-		float storm = exp(-storm_d * storm_d * 18.0) * 0.55;
-		return clamp(bands * 0.65 + warp * 0.45 + storm, 0.0, 1.0);
+		// Gas Giant / Vortex: disjoint zonal storm ovals & swirling vortex eye
+		float w = smooth_fbm3(sp * 1.70 + s_off);
+		float bands = smoothstep(0.58, 0.94, sin(sp.y * 7.2 + w * 4.2 + s) * 0.5 + 0.5) * smoothstep(0.44, 0.72, w);
+		vec3 storm_d = sp - normalize(vec3(0.35, 0.14, 0.92));
+		float storm = exp(-dot(storm_d, storm_d) * 11.0) * 0.92;
+		return clamp(bands * 0.66 + storm, 0.0, 1.0);
 	}
 }
 
 void fragment() {
-	float px = max(pixels, 64.0);
-	vec2 q_uv = (floor(UV * px) + 0.5) / px;
-	vec2 p = q_uv - vec2(0.5);
+	float out_px = max(pixels, 32.0);
+	vec2 base_cell = floor(UV * out_px);
+	vec2 p = (base_cell + 0.5) / out_px - vec2(0.5);
+	float px_uv = 1.0 / out_px;
 
-	float sr = has_ring ? 0.36 : 0.44;
-	float sr2 = sr * sr;
+	float br = has_ring ? min(base_sphere_radius, 0.295) : base_sphere_radius;
+	float rh = has_ring ? min(relief_height, 0.056) : relief_height;
 	float r2 = dot(p, p);
-	float px_uv = 1.0 / px;
 
-	vec4 out_col = vec4(0.0);
+	float max_r = has_ring ? 0.495 : (br + rh + px_uv * 2.0);
+	if (r2 > max_r * max_r) {
+		COLOR = vec4(0.0);
+	} else {
+		float spin_ang = (use_engine_time ? TIME : time_val) * roll_speed;
+		vec3 col = planet_color.rgb;
+		vec4 out_col = vec4(0.0);
 
-	// Optional outer holographic ring for Gas Giants
-	vec4 ring_col = vec4(0.0);
-	bool ring_front = false;
-	if (has_ring) {
-		float c_rz = cos(0.16);
-		float s_rz = sin(0.16);
-		vec2 pr = vec2(p.x * c_rz - p.y * s_rz, p.x * s_rz + p.y * c_rz);
-		float r_sin = 0.34;
-		float ring_r = length(vec2(pr.x, pr.y / r_sin));
-		if (ring_r >= 0.40 && ring_r <= 0.49) {
-			float rf = (ring_r - 0.40) / 0.09;
-			bool gap = (rf > 0.48 && rf < 0.62);
-			if (!gap) {
-				float band = step(abs(fract(rf * 4.0) - 0.5), 0.18);
-				float edge = step(rf, 0.08) + step(0.92, rf);
-				float vis = clamp(max(band * 0.7, edge), 0.0, 1.0);
-				if (vis > 0.05) {
-					ring_col = vec4(mix(topo_mid.rgb, topo_high.rgb, 0.45), vis * 0.85);
-					ring_front = pr.y >= 0.0;
+		// Optional crisp 1px hard-edged planetary ring (Gas Giants)
+		bool ring_front_hit = false;
+		if (has_ring) {
+			vec2 pr = rot2(p, 0.16);
+			float r_sin = 0.34;
+			float ring_r = length(vec2(pr.x, pr.y / r_sin));
+			float r_in = br + 0.062;
+			float r_out = 0.48;
+			if (ring_r >= r_in && ring_r <= r_out) {
+				float span = max(r_out - r_in, 0.001);
+				float rf = (ring_r - r_in) / span;
+				bool gap = (rf > 0.46 && rf < 0.64);
+				if (!gap) {
+					float grad_r = length(vec2(pr.x, pr.y / (r_sin * r_sin))) / max(ring_r, 0.001);
+					float hw = px_uv * 0.62 * line_thickness;
+					bool e_in = ((ring_r - r_in) / max(grad_r, 1.0)) <= hw * 1.15;
+					bool e_out = ((r_out - ring_r) / max(grad_r, 1.0)) <= hw * 1.10;
+					bool mid_r = (abs(rf - 0.25) * span / max(grad_r, 1.0)) <= hw * 0.85;
+					if (e_in || e_out || mid_r) {
+						if (pr.y < 0.0) {
+							out_col = vec4(col * 0.55, 0.85);
+						} else {
+							ring_front_hit = true;
+						}
+					}
 				}
 			}
 		}
-	}
 
-	if (r2 <= sr2) {
-		float z = sqrt(max(sr2 - r2, 0.0));
-		vec3 n = vec3(p.x, p.y, z) / sr;
-		float r_norm = sqrt(r2) / sr;
-
-		// Tilt + slow axial spin around planet's Y axis
-		float ct = cos(tilt_x);
-		float st = sin(tilt_x);
-		vec3 nt = vec3(n.x, n.y * ct - n.z * st, n.y * st + n.z * ct);
-
-		float ang = time_val * spin_speed;
-		float ca = cos(ang);
-		float sa = sin(ang);
-		vec3 sp = vec3(nt.x * ca + nt.z * sa, nt.y, -nt.x * sa + nt.z * ca);
-
-		// 1. Seed-driven 3D topographic elevation + crisp isoline contours!
-		float elev = eval_elevation(sp, seed);
-		float contour_count = 7.0;
-		float c_phase = elev * contour_count;
-		float c_dist = abs(fract(c_phase + 0.5) - 0.5);
-		float contour_line = 1.0 - smoothstep(0.06, 0.15, c_dist);
-		// Emphasize major sea-level / ridge contour
-		float major_line = (1.0 - smoothstep(0.02, 0.065, abs(elev - 0.52))) * 1.15;
-
-		// 2. Sparse holographic lat/lon reticle grid (6 lat, 8 lon)
-		float lat = asin(clamp(nt.y, -1.0, 1.0));
-		float lon = atan(nt.x, nt.z) + ang;
-		float lat_d = abs(fract((lat / PI_VAL + 0.5) * 6.0 + 0.5) - 0.5);
-		float lon_d = abs(fract((lon / TAU_VAL) * 8.0 + 0.5) - 0.5) * sqrt(max(1.0 - nt.y * nt.y, 0.08));
-		float grid_l = max(step(lat_d, 0.032), step(lon_d, 0.024));
-
-		// 3. Soft holographic scanline sweep moving vertically across the globe
-		float scan_y = fract(q_uv.y - time_val * 0.18);
-		float scan_beam = smoothstep(0.90, 1.0, scan_y) * 0.35;
-		float crt_line = mod(floor(q_uv.y * px), 2.0) * 0.08;
-
-		// 4. Crisp 2-pixel holographic globe rim
-		float rim = smoothstep(1.0 - px_uv * 4.5, 1.0 - px_uv * 1.2, r_norm);
-		float fresnel = pow(1.0 - max(n.z, 0.0), 2.2) * 0.55;
-
-		// Composite topographic terrain fill + glowing contours + reticle grid
-		vec3 elev_col = (elev < 0.52)
-			? mix(topo_low.rgb, topo_mid.rgb, smoothstep(0.18, 0.52, elev))
-			: mix(topo_mid.rgb, topo_high.rgb, smoothstep(0.52, 0.86, elev));
-
-		vec3 rgb = mix(bg_tint.rgb, elev_col * 0.38, smoothstep(0.28, 0.85, elev));
-		rgb = mix(rgb, grid_color.rgb, grid_l * grid_color.a);
-		rgb = mix(rgb, elev_col, clamp(contour_line * 0.88, 0.0, 1.0));
-		rgb = mix(rgb, topo_high.rgb, clamp(major_line * 0.85, 0.0, 1.0));
-		rgb += rim_color.rgb * (fresnel * 0.45 + scan_beam);
-		rgb = mix(rgb, rim_color.rgb, rim * 0.92);
-		rgb *= (1.0 - crt_line);
-
-		float alpha = clamp(bg_tint.a + contour_line * 0.35 + rim * 0.5, 0.0, 1.0);
-		out_col = vec4(rgb, alpha);
-	}
-
-	// Composite ring cleanly in 3D depth order
-	if (ring_col.a > 0.01) {
-		if (ring_front || out_col.a < 0.01) {
-			out_col = vec4(mix(out_col.rgb, ring_col.rgb, ring_col.a), max(out_col.a, ring_col.a));
-		} else {
-			out_col = vec4(mix(ring_col.rgb, out_col.rgb, out_col.a), max(out_col.a, ring_col.a));
+		// Clean 1-pixel circular boundary ring (zero grid, zero dots, zero glow)
+		if (circle_rim_alpha > 0.005) {
+			float r_dist = abs(sqrt(max(r2, 0.0)) - br);
+			if (r_dist <= px_uv * 0.54) {
+				out_col = vec4(col * 0.55, circle_rim_alpha);
+			}
 		}
-	}
 
-	COLOR = out_col;
+		// Stacked 3D radial contour shells (from lowest slice up to highest peak)
+		int n_sh = clamp(contour_shells, 3, 10);
+		float inv_sh = 1.0 / float(max(n_sh - 1, 1));
+
+		for (int k = 0; k < 10; k++) {
+			if (k >= n_sh) {
+				break;
+			}
+			float frac = float(k) * inv_sh;
+			float target_elev = 0.26 + frac * 0.62;
+			float rk = br + frac * rh;
+			float rk2 = rk * rk;
+			if (r2 > rk2) {
+				continue;
+			}
+
+			float zk = sqrt(max(rk2 - r2, 0.0));
+			vec3 nk = vec3(p.x, p.y, zk) / rk;
+			// Crisp horizon cutoff prevents grazing 1px edge speckles
+			if (nk.z < 0.30) {
+				continue;
+			}
+
+			vec3 sp = to_planet_space(nk, rotation, spin_ang);
+			float e_val = eval_disjoint_elev(sp, seed);
+			float diff = abs(e_val - target_elev);
+			if (diff > 0.14) {
+				continue;
+			}
+
+			// Exact 1-pixel screen-space tangent finite difference
+			float dp = px_uv / rk;
+			float inv_z = 1.0 / max(nk.z, 0.24);
+			vec3 nx_p = normalize(nk + vec3(dp, 0.0, -nk.x * inv_z * dp));
+			vec3 ny_p = normalize(nk + vec3(0.0, dp, -nk.y * inv_z * dp));
+			float ex = eval_disjoint_elev(to_planet_space(nx_p, rotation, spin_ang), seed);
+			float ey = eval_disjoint_elev(to_planet_space(ny_p, rotation, spin_ang), seed);
+			float fw_e = max(length(vec2(ex - e_val, ey - e_val)), 0.008);
+
+			bool is_major = ((k % 2) == 0) || (k == n_sh - 1);
+			float band_px = (is_major ? 0.64 : 0.48) * line_thickness;
+
+			if ((diff / fw_e) <= band_px) {
+				// Pure single-color stepped depth shading (no hue shift, no glow halo)
+				float shade = 0.56 + 0.44 * frac;
+				if (is_major) {
+					shade = min(shade + 0.12, 1.0);
+				}
+				if (nk.z <= 0.52) {
+					shade *= 0.80;
+				}
+				out_col = vec4(col * shade, 1.0);
+			}
+		}
+
+		// Front planetary ring overwrites cleanly in 3D depth order
+		if (ring_front_hit) {
+			out_col = vec4(col, 1.0);
+		}
+
+		COLOR = vec4(out_col.rgb, out_col.a * alpha_mult);
+	}
 }

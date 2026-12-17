@@ -5,6 +5,16 @@ extends Node2D
 @export var linear_drag: float = 0.85
 @export var angular_drag: float = 1.1
 
+@export_group("Post-Destruction Burning & Smoking Chunks")
+## Fraction of shattered hull chunks that stay on fire or billow rising dithered smoke
+@export_range(0.0, 1.0, 0.05) var active_hazard_chunk_ratio: float = 0.68
+## Share of hazardous chunks that actively burn (remainder billow white/gray smoke)
+@export_range(0.0, 1.0, 0.05) var burning_chunk_share: float = 0.52
+## Matches flame & smoke brightness to darkened destroyed chunks so fire feels recessed in background
+@export_range(0.30, 1.0, 0.02) var background_fire_luminosity: float = 0.54
+## Warm orange-amber glow cast onto destroyed hull chunks around burning flames
+@export_range(0.0, 2.5, 0.05) var chunk_fire_light_energy: float = 1.15
+
 @export_group("Engine Thrust Wake Interaction")
 @export var hull_push_radius: float = 68.0
 @export var hull_push_strength: float = 260.0
@@ -16,9 +26,55 @@ var _pieces: Array[Dictionary] = []
 var _age: float = 0.0
 var _ship_prev_pos: Dictionary = {}
 
+const MAX_RISING_PARTICLES: int = 150
+const DESTROYED_FIRE_LIGHT_BIT: int = 4 # CanvasItem light mask layer 3 (isolated glow onto destroyed parts)
+
 static var _debris_textures: Array[Texture2D] = []
 static var _smoke_sheet_tex: ImageTexture = null
 static var _fire_smoke_sheet_tex: ImageTexture = null
+static var _rising_smoke_sheet_tex: ImageTexture = null
+static var _rising_fire_sheet_tex: ImageTexture = null
+static var _chunk_flame_sheet_tex: ImageTexture = null
+static var _fire_glow_light_tex: GradientTexture2D = null
+static var _active_rising_particles: int = 0
+static var _source_image_cache: Dictionary = {} # int(rid) -> { "bytes": PackedByteArray, "w": int, "h": int }
+
+
+static func warm_up_assets() -> void:
+	_ensure_debris_textures()
+	_ensure_smoke_sheets()
+
+
+static func warm_up_sprite(sprite: Sprite2D) -> void:
+	if not is_instance_valid(sprite):
+		return
+	var src_tex: Texture2D = sprite.texture
+	if src_tex is CanvasTexture:
+		src_tex = (src_tex as CanvasTexture).diffuse_texture
+	if src_tex != null:
+		_get_cached_rgba_data(src_tex)
+
+
+static func _get_cached_rgba_data(src_tex: Texture2D) -> Dictionary:
+	var key: int = src_tex.get_rid().get_id()
+	if _source_image_cache.has(key):
+		return _source_image_cache[key]
+
+	var full_img := src_tex.get_image()
+	if full_img == null:
+		return {}
+	if full_img.is_compressed():
+		full_img.decompress()
+	if full_img.get_format() != Image.FORMAT_RGBA8:
+		full_img.convert(Image.FORMAT_RGBA8)
+
+	var entry := {
+		"bytes": full_img.get_data(),
+		"w": full_img.get_width(),
+		"h": full_img.get_height(),
+	}
+	_source_image_cache[key] = entry
+	return entry
 
 
 static func spawn_wreckage(
@@ -32,7 +88,7 @@ static func spawn_wreckage(
 ) -> ShipWreckage:
 	var field := ShipWreckage.new()
 	field.name = "ShipWreckage"
-	field.z_index = 4
+	field.z_index = -1
 	parent_node.add_child(field)
 	field.global_position = world_pos
 	field._build_wreckage(sprite, world_rot, base_velocity, chunk_count, small_debris_count)
@@ -66,6 +122,67 @@ static func spawn_dithered_smoke(
 	parent_node.add_child(puff)
 
 
+# Spawns a crisp pixel-art Bayer-dithered fire or white/gray smoke particle rising upward (-Y).
+# luminosity (< 1.0) & target_z_index (-1) match darkened destroyed parts so it reads as background fire.
+static func spawn_rising_dither_particle(
+	parent_node: Node,
+	world_pos: Vector2,
+	is_fire: bool = false,
+	particle_scale: float = 1.0,
+	base_drift: Vector2 = Vector2.ZERO,
+	luminosity: float = 1.0,
+	target_z_index: int = 9
+) -> void:
+	if parent_node == null or _active_rising_particles >= MAX_RISING_PARTICLES:
+		return
+	_ensure_smoke_sheets()
+	var p := _RisingDitherParticle.new()
+	p.texture = _rising_fire_sheet_tex if is_fire else _rising_smoke_sheet_tex
+	p.hframes = 6
+	p.vframes = 1
+	p.frame = 0
+	p.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	p.global_position = world_pos
+	p.scale = Vector2.ONE * particle_scale
+	p.flip_h = randf() < 0.5
+	var lum := clampf(luminosity, 0.25, 1.2)
+	if is_fire:
+		# Subtle warm shift when dimmed so background fire glows like distant embers rather than muddy gray
+		p.modulate = Color(minf(lum * 1.08, 1.0), lum * 0.96, lum * 0.88, 0.92 if lum < 0.85 else 1.0)
+	else:
+		p.modulate = Color(lum, lum, minf(lum * 1.04, 1.0), 0.86 if lum < 0.85 else 0.96)
+	p.rise_speed = randf_range(50.0, 86.0) if is_fire else randf_range(32.0, 62.0)
+	p.drift_vel = Vector2(base_drift.x * 0.22 + randf_range(-12.0, 12.0), base_drift.y * 0.10)
+	p.wave_amp = randf_range(8.0, 18.0) if is_fire else randf_range(10.0, 22.0)
+	p.wave_freq = randf_range(6.5, 11.5) if is_fire else randf_range(3.2, 6.0)
+	p.wave_phase = randf() * TAU
+	p.life = randf_range(0.42, 0.72) if is_fire else randf_range(0.85, 1.45)
+	p.z_index = target_z_index
+	parent_node.add_child(p)
+
+
+static func get_fire_glow_light_texture() -> GradientTexture2D:
+	if _fire_glow_light_tex == null:
+		var grad := Gradient.new()
+		grad.offsets = PackedFloat32Array([0.0, 0.22, 0.52, 0.80, 1.0])
+		grad.colors = PackedColorArray([
+			Color(1.0, 0.92, 0.72, 1.0),
+			Color(1.0, 0.58, 0.22, 0.78),
+			Color(0.76, 0.24, 0.08, 0.36),
+			Color(0.26, 0.06, 0.03, 0.10),
+			Color(0.0, 0.0, 0.0, 0.0),
+		])
+		var tex := GradientTexture2D.new()
+		tex.gradient = grad
+		tex.width = 128
+		tex.height = 128
+		tex.fill = GradientTexture2D.FILL_RADIAL
+		tex.fill_from = Vector2(0.5, 0.5)
+		tex.fill_to = Vector2(1.0, 0.5)
+		_fire_glow_light_tex = tex
+	return _fire_glow_light_tex
+
+
 func _build_wreckage(
 	sprite: Sprite2D,
 	world_rot: float,
@@ -85,6 +202,7 @@ func _build_wreckage(
 		var spr := Sprite2D.new()
 		spr.texture = _debris_textures[randi() % _debris_textures.size()]
 		spr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		spr.light_mask = 1 | DESTROYED_FIRE_LIGHT_BIT
 		spr.rotation = randf() * TAU
 
 		var angle := randf() * TAU
@@ -124,105 +242,203 @@ func _spawn_silhouette_chunks(
 	if src_tex == null:
 		return
 
-	var full_img := src_tex.get_image()
-	if full_img == null:
+	var cached := _get_cached_rgba_data(src_tex)
+	if cached.is_empty():
 		return
-	if full_img.is_compressed():
-		full_img.decompress()
-	if full_img.get_format() != Image.FORMAT_RGBA8:
-		full_img.convert(Image.FORMAT_RGBA8)
+
+	var full_bytes: PackedByteArray = cached["bytes"]
+	var full_w: int = int(cached["w"])
+	var full_h: int = int(cached["h"])
 
 	var hf: int = maxi(sprite.hframes, 1)
 	var vf: int = maxi(sprite.vframes, 1)
-	var fw: int = full_img.get_width() / hf
-	var fh: int = full_img.get_height() / vf
+	var fw: int = full_w / hf
+	var fh: int = full_h / vf
+	if fw <= 2 or fh <= 2:
+		return
+
 	var col_idx: int = sprite.frame % hf
 	var row_idx: int = sprite.frame / hf
+	var frame_x0: int = col_idx * fw
+	var frame_y0: int = row_idx * fh
 
-	var frame_img := full_img.get_region(Rect2i(col_idx * fw, row_idx * fh, fw, fh))
-	var used := frame_img.get_used_rect()
-	if used.size.x <= 2 or used.size.y <= 2:
-		return
+	# Large capital-ship sprites (>96 px) run Voronoi + BFS on a 2x2 coarse pixel grid:
+	# 4x fewer cells & zero per-pixel array allocations -> eliminates shatter micro-lag!
+	var grid_step: int = 2 if (fw > 96 or fh > 96) else 1
+	var gw: int = (fw + grid_step - 1) / grid_step
+	var gh: int = (fh + grid_step - 1) / grid_step
+	var total_cells: int = gw * gh
 
-	var src_bytes := frame_img.get_data()
+	var grid_rgba := PackedByteArray()
+	grid_rgba.resize(total_cells * 4)
+	var opaque_cells := PackedInt32Array()
 
-	# 1. Collect all opaque silhouette pixels
-	var opaque_pixels := PackedInt32Array()
-	for y in range(used.position.y, used.position.y + used.size.y):
-		var row_base: int = y * fw
-		for x in range(used.position.x, used.position.x + used.size.x):
-			var p_idx: int = row_base + x
-			if src_bytes[p_idx * 4 + 3] >= 16:
-				opaque_pixels.append(p_idx)
+	# 1. Sample active frame into compact RGBA buffer + opaque cell index list
+	if grid_step == 1:
+		for gy in gh:
+			var src_row: int = (frame_y0 + gy) * full_w + frame_x0
+			var dst_row: int = gy * gw
+			for gx in gw:
+				var si: int = (src_row + gx) * 4
+				var a: int = full_bytes[si + 3]
+				if a >= 16:
+					var cell_idx: int = dst_row + gx
+					var di: int = cell_idx * 4
+					grid_rgba[di] = full_bytes[si]
+					grid_rgba[di + 1] = full_bytes[si + 1]
+					grid_rgba[di + 2] = full_bytes[si + 2]
+					grid_rgba[di + 3] = a
+					opaque_cells.append(cell_idx)
+	else:
+		for gy in gh:
+			var sy0: int = frame_y0 + gy * 2
+			var sy1: int = mini(sy0 + 1, frame_y0 + fh - 1)
+			var dst_row: int = gy * gw
+			for gx in gw:
+				var sx0: int = frame_x0 + gx * 2
+				var sx1: int = mini(sx0 + 1, frame_x0 + fw - 1)
+				# Pick first opaque pixel in the 2x2 block so exact palette colors stay crisp
+				var pick_i: int = -1
+				var i00: int = (sy0 * full_w + sx0) * 4
+				if full_bytes[i00 + 3] >= 16:
+					pick_i = i00
+				else:
+					var i10: int = (sy0 * full_w + sx1) * 4
+					if full_bytes[i10 + 3] >= 16:
+						pick_i = i10
+					else:
+						var i01: int = (sy1 * full_w + sx0) * 4
+						if full_bytes[i01 + 3] >= 16:
+							pick_i = i01
+						else:
+							var i11: int = (sy1 * full_w + sx1) * 4
+							if full_bytes[i11 + 3] >= 16:
+								pick_i = i11
+
+				if pick_i != -1:
+					var cell_idx: int = dst_row + gx
+					var di: int = cell_idx * 4
+					grid_rgba[di] = full_bytes[pick_i]
+					grid_rgba[di + 1] = full_bytes[pick_i + 1]
+					grid_rgba[di + 2] = full_bytes[pick_i + 2]
+					grid_rgba[di + 3] = full_bytes[pick_i + 3]
+					opaque_cells.append(cell_idx)
 
 	var count: int = clampi(chunk_count, 2, 8)
-	if opaque_pixels.size() < count:
+	if opaque_cells.size() < count:
 		return
 
-	# 2. Pick Voronoi seeds on actual opaque pixels (farthest-point spread)
-	var centers := _pick_silhouette_seeds(opaque_pixels, fw, count)
+	# 2. Pick Voronoi seeds on actual opaque cells (farthest-point spread)
+	var centers := _pick_silhouette_seeds(opaque_cells, gw, count)
+	var cx_arr := PackedFloat32Array()
+	var cy_arr := PackedFloat32Array()
+	cx_arr.resize(count)
+	cy_arr.resize(count)
+	for c in count:
+		cx_arr[c] = centers[c].x
+		cy_arr[c] = centers[c].y
 
-	# 3. Euclidean Voronoi pass (creates crisp polygonal fracture planes)
-	var total_px: int = fw * fh
+	# 3. Euclidean Voronoi pass (flat arrays, zero allocations)
 	var voronoi_id := PackedInt32Array()
-	voronoi_id.resize(total_px)
+	voronoi_id.resize(total_cells)
 	voronoi_id.fill(-1)
 
-	for p_idx: int in opaque_pixels:
-		var px: float = float(p_idx % fw)
-		var py: float = float(p_idx / fw)
+	for cell_idx: int in opaque_cells:
+		var px: float = float(cell_idx % gw)
+		var py: float = float(cell_idx / gw)
 		var best_c: int = 0
 		var best_d2: float = INF
 		for c in count:
-			var dx: float = px - centers[c].x
-			var dy: float = py - centers[c].y
+			var dx: float = px - cx_arr[c]
+			var dy: float = py - cy_arr[c]
 			var d2: float = dx * dx + dy * dy
 			if d2 < best_d2:
 				best_d2 = d2
 				best_c = c
-		voronoi_id[p_idx] = best_c
+		voronoi_id[cell_idx] = best_c
 
-	# 4. Post-Voronoi Connected-Component Check (8-way flood-fill)
-	# Guarantees every chunk is ONE physically connected silhouette polygon
+	# 4. Connected-component check (pre-allocated BFS queue, flat integer neighbors)
 	var island_map := PackedInt32Array()
-	island_map.resize(total_px)
+	island_map.resize(total_cells)
 	island_map.fill(-1)
 
+	var bfs_queue := PackedInt32Array()
+	bfs_queue.resize(opaque_cells.size())
 	var islands: Array[PackedInt32Array] = []
-	var dirs_8: Array[Vector2i] = [
-		Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
-		Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1),
-	]
+	var gw_minus_1: int = gw - 1
+	var gh_minus_1: int = gh - 1
 
-	for start_idx: int in opaque_pixels:
+	for start_idx: int in opaque_cells:
 		if island_map[start_idx] != -1:
 			continue
 
 		var cell_id: int = voronoi_id[start_idx]
 		var new_island_id: int = islands.size()
-		var queue := PackedInt32Array([start_idx])
 		island_map[start_idx] = new_island_id
-
+		bfs_queue[0] = start_idx
 		var head: int = 0
-		while head < queue.size():
-			var curr: int = queue[head]
-			head += 1
-			var cx: int = curr % fw
-			var cy: int = curr / fw
+		var tail: int = 1
 
-			for d: Vector2i in dirs_8:
-				var nx: int = cx + d.x
-				var ny: int = cy + d.y
-				if nx < 0 or nx >= fw or ny < 0 or ny >= fh:
-					continue
-				var n_idx: int = ny * fw + nx
+		while head < tail:
+			var curr: int = bfs_queue[head]
+			head += 1
+			var cx: int = curr % gw
+			var cy: int = curr / gw
+
+			# 4-way cardinal + 4-way diagonal neighbors with zero Vector2i allocations
+			if cx > 0:
+				var n_idx: int = curr - 1
 				if island_map[n_idx] == -1 and voronoi_id[n_idx] == cell_id:
 					island_map[n_idx] = new_island_id
-					queue.append(n_idx)
+					bfs_queue[tail] = n_idx
+					tail += 1
+			if cx < gw_minus_1:
+				var n_idx: int = curr + 1
+				if island_map[n_idx] == -1 and voronoi_id[n_idx] == cell_id:
+					island_map[n_idx] = new_island_id
+					bfs_queue[tail] = n_idx
+					tail += 1
+			if cy > 0:
+				var up: int = curr - gw
+				if island_map[up] == -1 and voronoi_id[up] == cell_id:
+					island_map[up] = new_island_id
+					bfs_queue[tail] = up
+					tail += 1
+				if cx > 0:
+					var ul: int = up - 1
+					if island_map[ul] == -1 and voronoi_id[ul] == cell_id:
+						island_map[ul] = new_island_id
+						bfs_queue[tail] = ul
+						tail += 1
+				if cx < gw_minus_1:
+					var ur: int = up + 1
+					if island_map[ur] == -1 and voronoi_id[ur] == cell_id:
+						island_map[ur] = new_island_id
+						bfs_queue[tail] = ur
+						tail += 1
+			if cy < gh_minus_1:
+				var dn: int = curr + gw
+				if island_map[dn] == -1 and voronoi_id[dn] == cell_id:
+					island_map[dn] = new_island_id
+					bfs_queue[tail] = dn
+					tail += 1
+				if cx > 0:
+					var dl: int = dn - 1
+					if island_map[dl] == -1 and voronoi_id[dl] == cell_id:
+						island_map[dl] = new_island_id
+						bfs_queue[tail] = dl
+						tail += 1
+				if cx < gw_minus_1:
+					var dr: int = dn + 1
+					if island_map[dr] == -1 and voronoi_id[dr] == cell_id:
+						island_map[dr] = new_island_id
+						bfs_queue[tail] = dr
+						tail += 1
 
-		islands.append(queue)
+		islands.append(bfs_queue.slice(0, tail))
 
-	# 5. Merge tiny disconnected slivers into the chunk they physically touch
+	# 5. Merge tiny disconnected slivers into the neighbor chunk they touch most
+	var min_cells: int = maxi(4, min_chunk_pixels / (grid_step * grid_step))
 	var order: Array[int] = []
 	order.resize(islands.size())
 	for i in islands.size():
@@ -232,20 +448,29 @@ func _spawn_silhouette_chunks(
 	)
 
 	for id: int in order:
-		var pixels: PackedInt32Array = islands[id]
-		if pixels.is_empty() or pixels.size() >= min_chunk_pixels:
+		var cells: PackedInt32Array = islands[id]
+		if cells.is_empty() or cells.size() >= min_cells:
 			continue
 
 		var touch_counts: Dictionary = {}
-		for p_idx: int in pixels:
-			var cx: int = p_idx % fw
-			var cy: int = p_idx / fw
-			for d: Vector2i in dirs_8:
-				var nx: int = cx + d.x
-				var ny: int = cy + d.y
-				if nx < 0 or nx >= fw or ny < 0 or ny >= fh:
-					continue
-				var n_id: int = island_map[ny * fw + nx]
+		for c_idx: int in cells:
+			var cx: int = c_idx % gw
+			var cy: int = c_idx / gw
+			var n_id: int
+			if cx > 0:
+				n_id = island_map[c_idx - 1]
+				if n_id != -1 and n_id != id and not islands[n_id].is_empty():
+					touch_counts[n_id] = int(touch_counts.get(n_id, 0)) + 1
+			if cx < gw_minus_1:
+				n_id = island_map[c_idx + 1]
+				if n_id != -1 and n_id != id and not islands[n_id].is_empty():
+					touch_counts[n_id] = int(touch_counts.get(n_id, 0)) + 1
+			if cy > 0:
+				n_id = island_map[c_idx - gw]
+				if n_id != -1 and n_id != id and not islands[n_id].is_empty():
+					touch_counts[n_id] = int(touch_counts.get(n_id, 0)) + 1
+			if cy < gh_minus_1:
+				n_id = island_map[c_idx + gw]
 				if n_id != -1 and n_id != id and not islands[n_id].is_empty():
 					touch_counts[n_id] = int(touch_counts.get(n_id, 0)) + 1
 
@@ -259,31 +484,38 @@ func _spawn_silhouette_chunks(
 				best_neighbor = n_id
 
 		if best_neighbor != -1:
-			islands[best_neighbor].append_array(pixels)
-			for p_idx: int in pixels:
-				island_map[p_idx] = best_neighbor
+			islands[best_neighbor].append_array(cells)
+			for c_idx: int in cells:
+				island_map[c_idx] = best_neighbor
 			islands[id] = PackedInt32Array()
 
-	# 6. Build tightly-cropped Sprite2D chunks with charred fracture seams
+	# 6. Build tightly-cropped Sprite2D chunks with charred fracture seams (inline seam check)
 	var frame_half := Vector2(fw, fh) * 0.5
 	var spr_scale := sprite.scale
+	var chunk_scale := spr_scale * float(grid_step)
+	var min_emit_cells: int = maxi(3, 6 / (grid_step * grid_step))
+	var new_chunk_indices: Array[int] = []
 
 	for id in islands.size():
-		var pixels: PackedInt32Array = islands[id]
-		if pixels.size() < 6:
+		var cells: PackedInt32Array = islands[id]
+		if cells.size() < min_emit_cells:
 			continue
 
-		var min_x: int = fw
+		var min_x: int = gw
 		var max_x: int = 0
-		var min_y: int = fh
+		var min_y: int = gh
 		var max_y: int = 0
-		for p_idx: int in pixels:
-			var px: int = p_idx % fw
-			var py: int = p_idx / fw
-			min_x = mini(min_x, px)
-			max_x = maxi(max_x, px)
-			min_y = mini(min_y, py)
-			max_y = maxi(max_y, py)
+		for c_idx: int in cells:
+			var px: int = c_idx % gw
+			var py: int = c_idx / gw
+			if px < min_x:
+				min_x = px
+			if px > max_x:
+				max_x = px
+			if py < min_y:
+				min_y = py
+			if py > max_y:
+				max_y = py
 
 		var bw: int = max_x - min_x + 1
 		var bh: int = max_y - min_y + 1
@@ -293,53 +525,146 @@ func _spawn_silhouette_chunks(
 		var chunk_bytes := PackedByteArray()
 		chunk_bytes.resize(bw * bh * 4)
 
-		for p_idx: int in pixels:
-			var px: int = p_idx % fw
-			var py: int = p_idx / fw
-			var is_seam: bool = _is_fracture_seam(px, py, id, fw, fh, island_map)
-			var shade: float = 0.22 if is_seam else 0.42
+		for c_idx: int in cells:
+			var px: int = c_idx % gw
+			var py: int = c_idx / gw
 
-			var src_i: int = p_idx * 4
+			# Fast inline 4-neighbor seam check (zero Array allocations)
+			var is_seam: bool = false
+			if px > 0:
+				var nb: int = island_map[c_idx - 1]
+				if nb != -1 and nb != id:
+					is_seam = true
+			if not is_seam and px < gw_minus_1:
+				var nb: int = island_map[c_idx + 1]
+				if nb != -1 and nb != id:
+					is_seam = true
+			if not is_seam and py > 0:
+				var nb: int = island_map[c_idx - gw]
+				if nb != -1 and nb != id:
+					is_seam = true
+			if not is_seam and py < gh_minus_1:
+				var nb: int = island_map[c_idx + gw]
+				if nb != -1 and nb != id:
+					is_seam = true
+
+			var shade: float = 0.22 if is_seam else 0.42
+			var src_i: int = c_idx * 4
 			var dst_i: int = ((py - min_y) * bw + (px - min_x)) * 4
-			chunk_bytes[dst_i] = int(float(src_bytes[src_i]) * shade)
-			chunk_bytes[dst_i + 1] = int(float(src_bytes[src_i + 1]) * shade * 0.96)
-			chunk_bytes[dst_i + 2] = int(float(src_bytes[src_i + 2]) * shade * 0.94)
-			chunk_bytes[dst_i + 3] = src_bytes[src_i + 3]
+			chunk_bytes[dst_i] = int(float(grid_rgba[src_i]) * shade)
+			chunk_bytes[dst_i + 1] = int(float(grid_rgba[src_i + 1]) * shade * 0.96)
+			chunk_bytes[dst_i + 2] = int(float(grid_rgba[src_i + 2]) * shade * 0.94)
+			chunk_bytes[dst_i + 3] = grid_rgba[src_i + 3]
 
 		var cropped := Image.create_from_data(bw, bh, false, Image.FORMAT_RGBA8, chunk_bytes)
-		var local_center := (Vector2(min_x, min_y) + Vector2(bw, bh) * 0.5 - frame_half) * spr_scale
+		var local_center := (Vector2(min_x, min_y) * float(grid_step) + Vector2(bw, bh) * (0.5 * float(grid_step)) - frame_half) * spr_scale
 		var rotated_offset := local_center.rotated(world_rot)
 
 		var chunk_spr := Sprite2D.new()
 		chunk_spr.texture = ImageTexture.create_from_image(cropped)
 		chunk_spr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		chunk_spr.scale = spr_scale
+		chunk_spr.light_mask = 1 | DESTROYED_FIRE_LIGHT_BIT
+		chunk_spr.scale = chunk_scale
 		chunk_spr.position = rotated_offset
 		chunk_spr.rotation = world_rot
 		add_child(chunk_spr)
 
 		var outward_dir := rotated_offset.normalized() if rotated_offset.length_squared() > 1.0 else Vector2.RIGHT.rotated(randf() * TAU)
-		var area_mass: float = clampf(float(pixels.size()) / 380.0, 0.75, 2.5)
+		var equiv_pixels: float = float(cells.size() * grid_step * grid_step)
+		var area_mass: float = clampf(equiv_pixels / 380.0, 0.75, 2.5)
+		var chunk_radius: float = maxf(float(mini(bw, bh)) * float(grid_step) * 0.28, 4.0)
+		new_chunk_indices.append(_pieces.size())
 		_pieces.append({
 			"node": chunk_spr,
 			"vel": base_velocity * 0.55 + outward_dir * randf_range(45.0, 125.0),
 			"ang_vel": randf_range(-3.6, 3.6) / sqrt(area_mass),
 			"mass": area_mass,
+			"hazard": "none",
+			"emit_timer": randf_range(0.04, 0.16),
+			"emit_radius": chunk_radius,
+			"flame_node": null,
+			"fire_light": null,
+			"light_base_energy": 0.0,
+			"light_phase": randf() * TAU,
+			"flame_local_offset": Vector2.ZERO,
 		})
 
+	_assign_chunk_hazards(new_chunk_indices)
 
-func _pick_silhouette_seeds(opaque_pixels: PackedInt32Array, fw: int, count: int) -> Array[Vector2]:
+
+func _assign_chunk_hazards(chunk_indices: Array[int]) -> void:
+	if chunk_indices.is_empty():
+		return
+	var shuffled: Array[int] = chunk_indices.duplicate()
+	shuffled.shuffle()
+
+	var total_chunks: int = shuffled.size()
+	var target_active: int = clampi(int(round(float(total_chunks) * active_hazard_chunk_ratio)), mini(2, total_chunks), total_chunks)
+	var target_burning: int = clampi(int(round(float(target_active) * burning_chunk_share)), 1 if target_active >= 1 else 0, target_active)
+
+	for i in target_active:
+		var p: Dictionary = _pieces[shuffled[i]]
+		var chunk_spr: Sprite2D = p["node"]
+		if not is_instance_valid(chunk_spr):
+			continue
+
+		var rad: float = float(p.get("emit_radius", 6.0))
+		var local_off := Vector2(randf_range(-rad * 0.45, rad * 0.45), randf_range(-rad * 0.45, rad * 0.45))
+		p["flame_local_offset"] = local_off
+
+		if i < target_burning:
+			p["hazard"] = "fire"
+			p["emit_timer"] = randf_range(0.03, 0.10)
+			var flame_pos := chunk_spr.position + local_off.rotated(chunk_spr.rotation)
+
+			# Upright undulating pixel-art flame matched to destroyed-chunk background luminosity
+			var flame := _ChunkFlameSprite.new()
+			flame.texture = _chunk_flame_sheet_tex
+			flame.hframes = 6
+			flame.vframes = 1
+			flame.frame = randi() % 6
+			flame.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			flame.offset = Vector2(0.0, -7.0)
+			var f_scale: float = clampf(rad / 10.0, 0.85, 1.55)
+			flame.scale = Vector2.ONE * f_scale
+			var lum := clampf(background_fire_luminosity, 0.30, 1.0)
+			flame.self_modulate = Color(minf(lum * 1.12, 1.0), lum * 0.96, lum * 0.88, 0.92)
+			flame.z_index = 0
+			flame.position = flame_pos
+			add_child(flame)
+			p["flame_node"] = flame
+
+			# Warm flickering PointLight2D that casts glow onto this chunk & adjacent destroyed parts
+			if chunk_fire_light_energy > 0.01:
+				var glow := PointLight2D.new()
+				glow.texture = get_fire_glow_light_texture()
+				glow.color = Color(1.0, 0.46, 0.14, 1.0)
+				glow.blend_mode = Light2D.BLEND_MODE_ADD
+				glow.range_item_cull_mask = DESTROYED_FIRE_LIGHT_BIT
+				glow.texture_scale = clampf(rad / 14.0, 0.65, 1.85)
+				var base_e := chunk_fire_light_energy * randf_range(0.85, 1.15)
+				glow.energy = base_e
+				glow.position = flame_pos
+				add_child(glow)
+				p["fire_light"] = glow
+				p["light_base_energy"] = base_e
+		else:
+			p["hazard"] = "smoke"
+			p["emit_timer"] = randf_range(0.05, 0.14)
+
+
+func _pick_silhouette_seeds(opaque_cells: PackedInt32Array, gw: int, count: int) -> Array[Vector2]:
 	var seeds: Array[Vector2] = []
-	var first_idx: int = opaque_pixels[randi() % opaque_pixels.size()]
-	seeds.append(Vector2(float(first_idx % fw), float(first_idx / fw)))
+	var first_idx: int = opaque_cells[randi() % opaque_cells.size()]
+	seeds.append(Vector2(float(first_idx % gw), float(first_idx / gw)))
 
-	var step: int = maxi(1, opaque_pixels.size() / 160)
+	var step: int = maxi(1, opaque_cells.size() / 140)
 	while seeds.size() < count:
 		var best_pt: Vector2 = seeds[0]
 		var best_score: float = -1.0
-		for i in range(0, opaque_pixels.size(), step):
-			var p_idx: int = opaque_pixels[i]
-			var pt := Vector2(float(p_idx % fw), float(p_idx / fw))
+		for i in range(0, opaque_cells.size(), step):
+			var c_idx: int = opaque_cells[i]
+			var pt := Vector2(float(c_idx % gw), float(c_idx / gw))
 			var min_d2: float = INF
 			for s: Vector2 in seeds:
 				min_d2 = minf(min_d2, pt.distance_squared_to(s))
@@ -350,21 +675,6 @@ func _pick_silhouette_seeds(opaque_pixels: PackedInt32Array, fw: int, count: int
 		seeds.append(best_pt)
 	return seeds
 
-
-func _is_fracture_seam(px: int, py: int, my_id: int, fw: int, fh: int, island_map: PackedInt32Array) -> bool:
-	var seam_offsets: Array[Vector2i] = [
-		Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
-		Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2),
-	]
-	for off: Vector2i in seam_offsets:
-		var nx: int = px + off.x
-		var ny: int = py + off.y
-		if nx < 0 or nx >= fw or ny < 0 or ny >= fh:
-			continue
-		var n_id: int = island_map[ny * fw + nx]
-		if n_id != -1 and n_id != my_id:
-			return true
-	return false
 
 func _physics_process(delta: float) -> void:
 	_age += delta
@@ -420,9 +730,56 @@ func _physics_process(delta: float) -> void:
 		p["vel"] = vel
 		p["ang_vel"] = ang_vel
 
+		var fade_alpha := 1.0
 		if debris_lifetime > 0.0 and _age > debris_lifetime * 0.78:
-			var fade := clampf(1.0 - (_age - debris_lifetime * 0.78) / (debris_lifetime * 0.22), 0.0, 1.0)
-			node.modulate.a = fade
+			fade_alpha = clampf(1.0 - (_age - debris_lifetime * 0.78) / (debris_lifetime * 0.22), 0.0, 1.0)
+			node.modulate.a = fade_alpha
+
+		# Drive post-destruction fire, flickering glow light & rising background dithered particles
+		var hazard: String = String(p.get("hazard", "none"))
+		if hazard != "none":
+			var local_off: Vector2 = p.get("flame_local_offset", Vector2.ZERO)
+			var fire_world_pos: Vector2 = node.global_position + local_off.rotated(node.rotation)
+			var fire_heat_fade := 1.0
+			if debris_lifetime > 0.0 and _age > debris_lifetime * 0.65:
+				fire_heat_fade = clampf(1.0 - (_age - debris_lifetime * 0.65) / (debris_lifetime * 0.14), 0.0, 1.0)
+
+			var flame_node = p.get("flame_node", null)
+			if is_instance_valid(flame_node):
+				var fs := flame_node as Sprite2D
+				fs.global_position = fire_world_pos
+				fs.global_rotation = 0.0 # Always lick straight screen-UP while chunk tumbles
+				fs.modulate.a = fade_alpha * fire_heat_fade
+				fs.visible = fire_heat_fade > 0.02
+
+			var fire_light = p.get("fire_light", null)
+			if is_instance_valid(fire_light):
+				var fl := fire_light as PointLight2D
+				fl.global_position = fire_world_pos
+				var phase: float = float(p.get("light_phase", 0.0))
+				var flick := 0.82 + 0.18 * sin(_age * 13.5 + phase) + 0.08 * sin(_age * 27.0 + phase * 1.7)
+				var base_e: float = float(p.get("light_base_energy", chunk_fire_light_energy))
+				fl.energy = base_e * flick * fade_alpha * fire_heat_fade
+				fl.enabled = fl.energy > 0.02
+
+			if fade_alpha > 0.25:
+				var timer: float = float(p.get("emit_timer", 0.1)) - delta
+				if timer <= 0.0:
+					var world_parent := get_parent()
+					var rad: float = float(p.get("emit_radius", 6.0))
+					var jitter := Vector2(randf_range(-rad * 0.4, rad * 0.4), randf_range(-rad * 0.3, rad * 0.3))
+					var p_scale: float = clampf(rad / 12.0, 0.80, 1.35)
+					var bg_lum := background_fire_luminosity
+					if hazard == "fire":
+						if fire_heat_fade > 0.25 and randf() < 0.45:
+							spawn_rising_dither_particle(world_parent, fire_world_pos + jitter * 0.5, true, p_scale, vel, bg_lum, -1)
+						else:
+							spawn_rising_dither_particle(world_parent, fire_world_pos + Vector2(0.0, -5.0) + jitter * 0.6, false, p_scale * 1.05, vel, bg_lum, -1)
+						timer = randf_range(0.09, 0.18)
+					else:
+						spawn_rising_dither_particle(world_parent, fire_world_pos + jitter, false, p_scale * 1.1, vel, bg_lum * 0.94, -1)
+						timer = randf_range(0.11, 0.22)
+				p["emit_timer"] = timer
 
 	if debris_lifetime > 0.0 and _age >= debris_lifetime:
 		queue_free()
@@ -473,6 +830,12 @@ static func _ensure_smoke_sheets() -> void:
 		_smoke_sheet_tex = _build_dithered_cloud_sheet(false)
 	if _fire_smoke_sheet_tex == null:
 		_fire_smoke_sheet_tex = _build_dithered_cloud_sheet(true)
+	if _rising_smoke_sheet_tex == null:
+		_rising_smoke_sheet_tex = _build_rising_smoke_sheet()
+	if _rising_fire_sheet_tex == null:
+		_rising_fire_sheet_tex = _build_rising_fire_sheet()
+	if _chunk_flame_sheet_tex == null:
+		_chunk_flame_sheet_tex = _build_chunk_flame_sheet()
 
 
 static func _bayer4_val(x: int, y: int) -> float:
@@ -499,10 +862,10 @@ static func _build_dithered_cloud_sheet(is_fire: bool) -> ImageTexture:
 	]
 	var lobe_radii := [0.46, 0.44, 0.48, 0.42]
 
-	# Palettes
-	var smoke_hi := Color(0.46, 0.44, 0.50, 1.0)
-	var smoke_mid := Color(0.28, 0.26, 0.31, 1.0)
-	var smoke_dark := Color(0.14, 0.12, 0.16, 1.0)
+	# Palettes (crisp white -> light gray -> mid gray smoke)
+	var smoke_hi := Color(0.90, 0.91, 0.95, 1.0)
+	var smoke_mid := Color(0.60, 0.62, 0.68, 1.0)
+	var smoke_dark := Color(0.30, 0.31, 0.37, 1.0)
 
 	var fire_hi := Color(1.0, 0.90, 0.28, 1.0)
 	var fire_mid := Color(1.0, 0.44, 0.08, 1.0)
@@ -684,3 +1047,223 @@ class _DitheredCloudSprite extends Sprite2D:
 
 		var t := clampf(_age / life, 0.0, 0.999)
 		frame = clampi(int(t * float(hframes)), 0, hframes - 1)
+
+
+static func _build_rising_smoke_sheet() -> ImageTexture:
+	const FRAME_PX := 14
+	const FRAMES := 6
+	var img := Image.create(FRAME_PX * FRAMES, FRAME_PX, false, Image.FORMAT_RGBA8)
+
+	var col_white := Color(0.93, 0.94, 0.97, 1.0)
+	var col_light := Color(0.70, 0.72, 0.78, 1.0)
+	var col_mid := Color(0.42, 0.44, 0.50, 1.0)
+	var col_dark := Color(0.24, 0.25, 0.30, 1.0)
+
+	var lobes := [
+		Vector2(-0.28, -0.20),
+		Vector2(0.30, -0.14),
+		Vector2(0.06, 0.26),
+	]
+
+	for f in FRAMES:
+		var t := float(f) / float(FRAMES - 1)
+		var base_r := lerpf(3.0, 5.8, pow(t, 0.6))
+		var hollow_r := lerpf(0.0, base_r * 0.72, clampf((t - 0.38) / 0.62, 0.0, 1.0))
+		var dissolve := clampf((t - 0.35) / 0.65, 0.0, 0.88)
+
+		for py in FRAME_PX:
+			for px in FRAME_PX:
+				var rel := Vector2(float(px) + 0.5 - FRAME_PX * 0.5, float(py) + 0.5 - FRAME_PX * 0.5)
+				var sdf := rel.length() - base_r * 0.70
+				for l_vec: Vector2 in lobes:
+					var lp := l_vec * base_r * lerpf(0.75, 1.08, t)
+					sdf = minf(sdf, (rel - lp).length() - base_r * 0.48)
+				if sdf > 0.0:
+					continue
+
+				if hollow_r > 0.3 and (rel - Vector2(0.8, 1.0) * t).length() < hollow_r:
+					continue
+
+				var bayer := _bayer4_val(px + f, py)
+				var edge_soft := clampf(-sdf / 1.8, 0.0, 1.0)
+				if bayer > edge_soft * (1.0 - dissolve * 0.82):
+					continue
+				if t > 0.50 and bayer < dissolve * 0.92:
+					continue
+
+				var lit := clampf(-sdf / maxf(base_r * 0.5, 1.0), 0.0, 1.0) \
+					+ rel.normalized().dot(Vector2(-0.45, -0.75)) * 0.34 \
+					+ (bayer - 0.5) * 0.30
+				var col: Color
+				if lit > 0.62 and f <= 3:
+					col = col_white
+				elif lit > 0.36:
+					col = col_light
+				elif lit > 0.16:
+					col = col_mid
+				else:
+					col = col_dark
+				img.set_pixel(f * FRAME_PX + px, py, col)
+
+	return ImageTexture.create_from_image(img)
+
+
+static func _build_rising_fire_sheet() -> ImageTexture:
+	const FW := 12
+	const FH := 14
+	const FRAMES := 6
+	var img := Image.create(FW * FRAMES, FH, false, Image.FORMAT_RGBA8)
+
+	var col_flash := Color(1.0, 0.98, 0.84, 1.0)
+	var col_yellow := Color(1.0, 0.84, 0.20, 1.0)
+	var col_orange := Color(1.0, 0.42, 0.06, 1.0)
+	var col_red := Color(0.76, 0.14, 0.08, 1.0)
+	var col_smoke_w := Color(0.88, 0.90, 0.94, 1.0)
+	var col_smoke_g := Color(0.56, 0.58, 0.64, 1.0)
+
+	for f in FRAMES:
+		var t := float(f) / float(FRAMES - 1)
+		var sway_phase := t * TAU
+		for py in FH:
+			# yn: 0 at bottom, 1 at top
+			var yn := 1.0 - (float(py) + 0.5) / float(FH)
+			var cx := float(FW) * 0.5 + sin(yn * 4.2 - sway_phase) * (1.4 + t * 0.8)
+			var half_w := lerpf(3.4, 0.6, pow(yn, 0.75)) * lerpf(1.0, 0.55, t)
+			for px in FW:
+				var dx := absf((float(px) + 0.5) - cx)
+				if dx > half_w + 0.6 or yn > lerpf(0.95, 0.75, t) or yn < lerpf(0.08, 0.28, t):
+					continue
+				var rn := dx / maxf(half_w, 0.5)
+				var bayer := _bayer4_val(px + f * 2, py)
+				var keep := clampf((1.15 - rn) * (1.05 - t * 0.75), 0.0, 1.0)
+				if bayer > keep:
+					continue
+
+				var col: Color
+				if f <= 1:
+					col = col_flash if (rn < 0.35 and yn < 0.55) else (col_yellow if rn < 0.72 else col_orange)
+				elif f <= 3:
+					col = col_yellow if (rn < 0.30 and yn < 0.50) else (col_orange if rn < 0.70 else col_red)
+				else:
+					# Final frames cool into rising white/gray dithered smoke wisps
+					col = col_smoke_w if (bayer < 0.52) else col_smoke_g
+				img.set_pixel(f * FW + px, py, col)
+
+	return ImageTexture.create_from_image(img)
+
+
+static func _build_chunk_flame_sheet() -> ImageTexture:
+	const FW := 16
+	const FH := 22
+	const FRAMES := 6
+	var img := Image.create(FW * FRAMES, FH, false, Image.FORMAT_RGBA8)
+
+	var col_flash := Color(1.0, 0.98, 0.86, 1.0)
+	var col_yellow := Color(1.0, 0.84, 0.20, 1.0)
+	var col_orange := Color(1.0, 0.42, 0.06, 1.0)
+	var col_red := Color(0.76, 0.14, 0.08, 1.0)
+	var col_smoke_w := Color(0.92, 0.93, 0.96, 1.0)
+	var col_smoke_g := Color(0.64, 0.66, 0.72, 1.0)
+
+	for f in FRAMES:
+		var phase := (float(f) / float(FRAMES)) * TAU
+		for py in FH:
+			# yn: 0 at base (bottom), 1 at top tip
+			var yn := 1.0 - (float(py) + 0.5) / float(FH)
+			var sway := sin(yn * 5.2 - phase) * (2.2 * pow(yn, 0.85)) + sin(yn * 9.0 - phase * 2.0) * (0.75 * yn)
+			var cx := float(FW) * 0.5 + sway
+
+			for px in FW:
+				var x := float(px) + 0.5
+				var bayer := _bayer4_val(px, py + f)
+				var col := Color(0.0, 0.0, 0.0, 0.0)
+
+				# Soft dithered warm ember aura around the flame base (hugs broken metal edge)
+				if yn >= 0.0 and yn <= 0.42:
+					var g_dx := (x - cx) * 0.82
+					var g_dy := (yn - 0.14) * float(FH)
+					var g_dist := sqrt(g_dx * g_dx + g_dy * g_dy)
+					if g_dist < 6.8:
+						var g_keep := pow(1.0 - g_dist / 6.8, 1.5) * 0.65
+						if bayer < g_keep:
+							col = Color(0.72, 0.22, 0.06, 0.72)
+
+				# Upper white/gray undulating smoke wisp (yn = 0.52 .. 0.98)
+				if yn >= 0.48 and yn <= 0.98:
+					var sn := (yn - 0.48) / 0.50
+					var sw := lerpf(3.2, 4.8, sn) * (1.0 - sn * 0.38)
+					var s_dist := absf(x - (cx + sin(yn * 3.0 - phase) * 0.9)) / maxf(sw, 0.5)
+					if s_dist < 1.05:
+						var s_keep := (1.05 - s_dist) * (1.0 - sn * 0.78) * 1.15
+						if bayer < s_keep:
+							col = col_smoke_w if (x < cx + 0.5 and bayer < 0.62) else col_smoke_g
+
+				# Main undulating pixel-art flame tongue (yn = 0.04 .. 0.68)
+				if yn >= 0.04 and yn <= 0.68:
+					var fn := (yn - 0.04) / 0.64
+					var fw_prof := lerpf(3.2, 4.6, fn / 0.22) if fn < 0.22 else 4.6 * pow(maxf(1.0 - (fn - 0.22) / 0.78, 0.0001), 0.75)
+					var d_main := absf(x - cx) / maxf(fw_prof, 0.4)
+					# Secondary licking side-tongue
+					var sub_cx := cx + 2.4 * cos(phase + 0.8)
+					var d_sub := absf(x - sub_cx) / maxf(2.2 * (1.0 - fn), 0.35) if fn < 0.78 else 9.0
+					var dn := minf(d_main, d_sub)
+					if dn < 1.08:
+						var f_keep := clampf((1.08 - dn) * 2.1 * (1.15 - fn * 0.5), 0.0, 1.0)
+						if bayer < f_keep or dn < 0.62:
+							var heat := (1.0 - dn * 0.75) * (1.10 - fn * 0.72) + (bayer - 0.5) * 0.20
+							if heat > 0.78 and fn < 0.42:
+								col = col_flash
+							elif heat > 0.52:
+								col = col_yellow
+							elif heat > 0.28:
+								col = col_orange
+							else:
+								col = col_red
+
+				if col.a > 0.01:
+					img.set_pixel(f * FW + px, py, col)
+
+	return ImageTexture.create_from_image(img)
+
+
+class _RisingDitherParticle extends Sprite2D:
+	var rise_speed: float = 48.0
+	var drift_vel: Vector2 = Vector2.ZERO
+	var wave_amp: float = 12.0
+	var wave_freq: float = 5.0
+	var wave_phase: float = 0.0
+	var life: float = 1.0
+	var _age: float = 0.0
+
+	func _enter_tree() -> void:
+		ShipWreckage._active_rising_particles += 1
+
+	func _exit_tree() -> void:
+		ShipWreckage._active_rising_particles = maxi(ShipWreckage._active_rising_particles - 1, 0)
+
+	func _process(delta: float) -> void:
+		_age += delta
+		if _age >= life:
+			queue_free()
+			return
+
+		var sway_x := cos(_age * wave_freq + wave_phase) * wave_amp
+		global_position.x += (drift_vel.x + sway_x) * delta
+		global_position.y += (-rise_speed + drift_vel.y) * delta
+		drift_vel = drift_vel.move_toward(Vector2.ZERO, drift_vel.length() * 2.2 * delta)
+		global_rotation = 0.0
+
+		var t := clampf(_age / life, 0.0, 0.999)
+		frame = clampi(int(t * float(hframes)), 0, hframes - 1)
+
+
+class _ChunkFlameSprite extends Sprite2D:
+	var fps: float = 12.0
+	var _accum: float = 0.0
+
+	func _process(delta: float) -> void:
+		_accum += delta * fps
+		if _accum >= 1.0:
+			var steps := int(_accum)
+			_accum -= float(steps)
+			frame = (frame + steps) % maxi(hframes, 1)

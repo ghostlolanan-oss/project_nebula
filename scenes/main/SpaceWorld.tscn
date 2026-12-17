@@ -19,7 +19,9 @@ system_cache_limit = 48
 planet_tint_intensity = 0.7
 planet_tint_range_scale = 2.05
 screen_atmosphere_wash = 0.025
-spawn_raider_on_start = true
+spawn_dogfighters_on_start = false
+dogfighter_spawn_interval = 30.0
+max_active_dogfighters = 5
 
 [node name="SpaceBackground" parent="." unique_id=1085026131 instance=ExtResource("2_4sap4")]
 
@@ -53,6 +55,7 @@ holo_mid_size_scale = 0.65
 holo_planet_size_scale = 1.1
 
 [node name="GamePDA" type="Control" parent="HUD" unique_id=752374312]
+texture_filter = 1
 layout_mode = 3
 anchors_preset = 0
 offset_right = 40.0

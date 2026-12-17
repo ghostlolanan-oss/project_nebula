@@ -1,0 +1,80 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scenes/ships/dogfighter.gd" id="1_df"]
+[ext_resource type="PackedScene" path="res://scenes/weapons/BurstLaserProjectile.tscn" id="2_proj"]
+[ext_resource type="Texture2D" path="res://assets/Enemies/enemy_blood_hawk_red_64x64_strafe_sheet_576x64.png" id="3_diff"]
+[ext_resource type="Texture2D" path="res://assets/Enemies/enemy_blood_hawk_red_64x64_strafe_normal_576x64.png" id="4_norm"]
+[ext_resource type="Script" path="res://scenes/ships/ship_thruster.gd" id="5_thr"]
+
+[sub_resource type="CanvasTexture" id="CanvasTexture_bh"]
+diffuse_texture = ExtResource("3_diff")
+normal_texture = ExtResource("4_norm")
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_bh"]
+radius = 26.0
+
+[node name="BloodHawk" type="CharacterBody2D"]
+collision_layer = 8
+collision_mask = 0
+script = ExtResource("1_df")
+projectile_scene = ExtResource("2_proj")
+max_health = 110.0
+max_speed = 575.0
+attack_speed = 555.0
+fly_past_speed = 580.0
+loop_speed = 460.0
+player_speed_multiplier = 1.15
+lateral_grip = 5.6
+turn_speed = 3.2
+loop_turn_speed = 1.24
+detection_range = 18000.0
+intercept_distance = 240.0
+breakaway_distance = 1140.0
+fly_past_max_time = 2.25
+loop_min_sweep_deg = 140.0
+reengage_angle_deg = 24.0
+pass_side_clearance = 75.0
+fire_range = 1020.0
+aim_tolerance_deg = 13.0
+lead_prediction_factor = 0.14
+fire_cooldown = 1.15
+projectile_speed_for_lead = 1480.0
+burst_count = 3
+burst_interval = 0.13
+one_burst_per_attack_run = true
+fire_paired_muzzles = false
+debris_chunk_count = 8
+small_debris_count = 24
+
+[node name="Sprite2D" type="Sprite2D" parent="."]
+texture_filter = 1
+light_mask = 2
+scale = Vector2(1.2, 1.2)
+texture = SubResource("CanvasTexture_bh")
+hframes = 9
+frame = 4
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_bh")
+
+[node name="MuzzleLeft" type="Marker2D" parent="."]
+position = Vector2(-19, -10)
+
+[node name="MuzzleRight" type="Marker2D" parent="."]
+position = Vector2(19, -10)
+
+[node name="ThrusterLeft" type="Node2D" parent="."]
+position = Vector2(-6, 26)
+script = ExtResource("5_thr")
+nozzle_width = 6.0
+flame_width = 11.0
+flame_length = 30.0
+particle_count = 14
+
+[node name="ThrusterRight" type="Node2D" parent="."]
+position = Vector2(6, 26)
+script = ExtResource("5_thr")
+nozzle_width = 6.0
+flame_width = 11.0
+flame_length = 30.0
+particle_count = 14

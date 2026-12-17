@@ -1,0 +1,68 @@
+[gd_scene format=3 uid="uid://cxgdscugreiyi"]
+
+[ext_resource type="Script" uid="uid://b5uv1ms2sgv63" path="res://scenes/main/space_world.gd" id="1_yghvv"]
+[ext_resource type="PackedScene" uid="uid://c2om2006gcaqy" path="res://scenes/ships/PlayerShip.tscn" id="2_3fcyd"]
+[ext_resource type="PackedScene" uid="uid://fidw88ad6jyh" path="res://scenes/main/space_background.tscn" id="2_4sap4"]
+[ext_resource type="Script" uid="uid://cbjf7p0ugb8tb" path="res://scenes/main/minimap.gd" id="4_5skwe"]
+[ext_resource type="PackedScene" uid="uid://da3mqrmo8pksu" path="res://Asteroid.tscn" id="5_5kw78"]
+[ext_resource type="Script" uid="uid://i20178wsa8ue" path="res://scripts/pda_ui.gd" id="6_6p2ax"]
+[ext_resource type="Script" uid="uid://bwnkjx2aqxg1w" path="res://scripts/on_screen_hud.gd" id="7_snwsb"]
+
+[node name="SpaceWorld" type="Node2D" unique_id=176499777]
+script = ExtResource("1_yghvv")
+universe_seed = 98745
+galaxy_system_count = 69
+galaxy_structure = 5
+min_stream_radius = 10000.0
+max_stream_radius = 60000.0
+system_cache_limit = 48
+planet_tint_intensity = 0.7
+planet_tint_range_scale = 2.05
+screen_atmosphere_wash = 0.025
+dogfighter_spawn_interval = 30.0
+
+[node name="SpaceBackground" parent="." unique_id=1085026131 instance=ExtResource("2_4sap4")]
+
+[node name="WorldContainer" type="Node2D" parent="." unique_id=715414224]
+z_index = -1
+
+[node name="Asteroid" parent="WorldContainer" unique_id=1061235946 instance=ExtResource("5_5kw78")]
+z_index = 2
+position = Vector2(3, -138)
+
+[node name="GalaxyContainer" type="Node2D" parent="." unique_id=605041161]
+visible = false
+
+[node name="PlayerShip" parent="." unique_id=57422181 instance=ExtResource("2_3fcyd")]
+
+[node name="HUD" type="CanvasLayer" parent="." unique_id=956666908]
+
+[node name="MinimapDisplay" type="TextureRect" parent="HUD" unique_id=190060694]
+texture_filter = 1
+offset_right = 40.0
+offset_bottom = 40.0
+script = ExtResource("4_5skwe")
+start_at_4x = false
+galaxy_pixel_scale = 2
+galaxy_wide_world_span = 100000.0
+galaxy_mid_world_span = 50000.0
+galaxy_close_world_span = 12000.0
+holo_orbit_scale = 1.7
+holo_render_scale = 1
+holo_mid_size_scale = 0.65
+holo_planet_size_scale = 1.1
+
+[node name="GamePDA" type="Control" parent="HUD" unique_id=752374312]
+texture_filter = 1
+layout_mode = 3
+anchors_preset = 0
+offset_right = 40.0
+offset_bottom = 40.0
+script = ExtResource("6_6p2ax")
+
+[node name="OnScreenHUD" type="Control" parent="HUD" unique_id=1502472461]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 40.0
+offset_bottom = 40.0
+script = ExtResource("7_snwsb")
