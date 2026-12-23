@@ -1,0 +1,16 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scenes/weapons/photon_pulse_projectile.gd" id="1_pp"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_pp"]
+radius = 6.5
+
+[node name="PhotonPulseProjectile" type="Area2D"]
+texture_filter = 1
+collision_layer = 0
+collision_mask = 14
+monitorable = false
+script = ExtResource("1_pp")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_pp")
