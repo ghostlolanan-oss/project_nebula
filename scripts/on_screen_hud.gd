@@ -1,55 +1,263 @@
 extends Control
 class_name OnScreenHUD
 
-# Minimal On-Screen HUD: Active Weapon Module Slot + Horizontal Single-Hit Health Pips + Horizontal Fuel Bar
-# Palette coherent with Unified PDA & Galaxy Map (Light Purple + Solar Yellow + Mint/Cyan)
+# Minimal On-Screen Weapon HUD Prototype
+# Aesthetic locked to Project Nebula's Minimap & PDA (deep #080712 void + crisp #b98eff lavender + pixel bitmap font)
 
-const COL_BG := Color("#0a0816d8")
-const COL_FRAME := Color("#b98eff")
-const COL_FRAME_DIM := Color("#3d2d63")
+const PANEL_SHADER_PATH := "res://shaders/hud_curved_panel.gdshader"
+const RELOAD_SHADER_PATH := "res://shaders/hud_reload_sweep.gdshader"
+
+const COL_BG := Color("#080712e2")
+const COL_DOT := Color("#22193be0")
+const COL_BORDER_IDLE := Color("#6a50a3f0")
+const COL_BORDER_RELOAD := Color("#46336ee8")
+const COL_BORDER_READY := Color("#b98efff5")
+const COL_TEXT_MAIN := Color("#f2ecff")
+const COL_TEXT_DIM := Color("#8d7fb0")
+const COL_TEXT_MUTED := Color("#5f4f85")
 const COL_YELLOW := Color("#f7d154")
-const COL_YELLOW_HI := Color("#fff0a8")
-const COL_ORANGE := Color("#ff7b24")
-const COL_MINT := Color("#5ce6be")
-const COL_MINT_HI := Color("#c4ffee")
 const COL_CRIT := Color("#f26659")
-const COL_EMPTY := Color("#171229")
+const COL_DOTTED := Color("#4d3978d8")
+const COL_DOTTED_BASE := Color("#2d214cb8")
+const COL_DIVIDER := Color("#362858b0")
 
-@export var max_hits: int = 5
-@export var current_hits: int = 5
-@export_range(0.0, 1.0, 0.01) var fuel_ratio: float = 0.82
-@export var margin_bottom_left: Vector2 = Vector2(22.0, 22.0)
+# Exact 3x5 bitmap font glyphs (matching minimap.gd for 100% cohesive pixel typography)
+const GLYPHS_3X5: Dictionary = {
+	"0": [7, 5, 5, 5, 7], "1": [2, 6, 2, 2, 7], "2": [7, 1, 7, 4, 7], "3": [7, 1, 7, 1, 7],
+	"4": [5, 5, 7, 1, 1], "5": [7, 4, 7, 1, 7], "6": [7, 4, 7, 5, 7], "7": [7, 1, 1, 2, 2],
+	"8": [7, 5, 7, 5, 7], "9": [7, 5, 7, 1, 7],
+	"A": [2, 5, 7, 5, 5], "B": [6, 5, 6, 5, 6], "C": [7, 4, 4, 4, 7], "D": [6, 5, 5, 5, 6],
+	"E": [7, 4, 6, 4, 7], "F": [7, 4, 6, 4, 4], "G": [7, 4, 5, 5, 7], "H": [5, 5, 7, 5, 5],
+	"I": [7, 2, 2, 2, 7], "J": [1, 1, 1, 5, 7], "K": [5, 5, 6, 5, 5], "L": [4, 4, 4, 4, 7],
+	"M": [5, 7, 7, 5, 5], "N": [5, 7, 7, 7, 5], "O": [7, 5, 5, 5, 7], "P": [7, 5, 7, 4, 4],
+	"Q": [7, 5, 5, 7, 3], "R": [7, 5, 6, 5, 5], "S": [7, 4, 7, 1, 7], "T": [7, 2, 2, 2, 2],
+	"U": [5, 5, 5, 5, 7], "V": [5, 5, 5, 5, 2], "W": [5, 5, 7, 7, 5], "X": [5, 5, 2, 5, 5],
+	"Y": [5, 5, 2, 2, 2], "Z": [7, 1, 2, 4, 7], "/": [1, 1, 2, 4, 4], " ": [0, 0, 0, 0, 0],
+	"-": [0, 0, 7, 0, 0], ":": [0, 2, 0, 2, 0], "[": [6, 4, 4, 4, 6], "]": [3, 1, 1, 1, 3],
+	".": [0, 0, 0, 0, 2], "%": [5, 1, 2, 4, 5],
+}
 
-var _hit_flash: float = 0.0
+const AMMO_ICON_PATHS: Dictionary = {
+	&"plasma": "res://assets/pda/icon_proj_plasma.png",
+	&"nuke": "res://assets/pda/icon_proj_nuke.png",
+	&"slugs": "res://assets/pda/icon_proj_slugs.png",
+	&"ion_cells": "res://assets/pda/icon_proj_ion_cells.png",
+	&"photonic": "res://assets/pda/icon_proj_photonic.png",
+}
+
+@export var margin_bottom_left: Vector2 = Vector2(24.0, 24.0)
+@export var gun_box_size: float = 92.0
+@export var ammo_box_size: Vector2 = Vector2(206.0, 60.0)
+@export var box_gap: float = 8.0
+@export var ammo_indicator_slots: int = 10
+@export var gun_anim_fps: float = 10.5
+## Optional folder hint where your 8-frame gun PNG strips live (also auto-scans res://assets recursively!)
+@export var weapon_sprites_dir: String = "res://assets/weapons"
+
+# Compatibility properties (health & fuel bars intentionally omitted for this weapon HUD prototype)
+var max_hits: int = 5
+var current_hits: int = 5
+var fuel_ratio: float = 1.0
+
 var _time: float = 0.0
-
 var _weapon_mount: Node = null
 var _weapon_state: Dictionary = {
 	"slot": 1,
+	"slot_label": "1",
 	"id": &"plasma_cannon",
 	"name": "PLASMA CANNON",
-	"accent": COL_ORANGE,
-	"accent_hi": COL_YELLOW_HI,
+	"ammo_type": &"plasma",
+	"ammo_label": "PLASMA",
+	"ammo": 40,
+	"max_ammo": 40,
+	"accent": Color("#ff9436"),
+	"accent_hi": Color("#fff0a8"),
 	"icon_paths": [],
 	"cooldown_ratio": 0.0,
+	"reload_progress": 1.0,
 	"charge_ratio": 0.0,
 	"charge_ready": false,
 	"is_charge_weapon": false,
 	"is_firing": false,
+	"combo_step": -1,
+	"combo_active": false,
 }
+
+var _prev_reload_progress: float = 1.0
+var _ready_flash: float = 0.0
+var _gun_panel: ColorRect = null
+var _gun_panel_mat: ShaderMaterial = null
+var _ammo_panel: ColorRect = null
+var _ammo_panel_mat: ShaderMaterial = null
+var _reload_overlay: ColorRect = null
+var _reload_mat: ShaderMaterial = null
+
 var _weapon_icon_cache: Dictionary = {}
-var _icon_anim_fps: float = 10.5
+var _bullet_icon_cache: Dictionary = {}
+var _discovered_asset_pngs: Dictionary = {}
+var _assets_scanned: bool = false
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	custom_minimum_size = Vector2(276, 124)
+
+	var total_w: float = gun_box_size + box_gap + ammo_box_size.x
+	var total_h: float = maxf(gun_box_size, ammo_box_size.y)
+	custom_minimum_size = Vector2(total_w, total_h)
 	size = custom_minimum_size
+
+	_setup_panels()
+	_preload_bullet_icons()
 	_update_corner_position()
 	get_viewport().size_changed.connect(_update_corner_position)
 	call_deferred(&"_try_bind_weapon_mount")
+
+
+func _setup_panels() -> void:
+	var panel_shader: Shader = load(PANEL_SHADER_PATH) as Shader if ResourceLoader.exists(PANEL_SHADER_PATH) else null
+	var reload_shader: Shader = load(RELOAD_SHADER_PATH) as Shader if ResourceLoader.exists(RELOAD_SHADER_PATH) else null
+
+	# 1. Curved Square Gun Box (drawn BEHIND _draw() via show_behind_parent = true)
+	_gun_panel = ColorRect.new()
+	_gun_panel.name = "GunBoxPanel"
+	_gun_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_gun_panel.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_gun_panel.show_behind_parent = true
+	_gun_panel.position = Vector2(0.0, size.y - gun_box_size)
+	_gun_panel.size = Vector2(gun_box_size, gun_box_size)
+	if panel_shader != null:
+		_gun_panel_mat = ShaderMaterial.new()
+		_gun_panel_mat.shader = panel_shader
+		_gun_panel_mat.set_shader_parameter(&"panel_size", _gun_panel.size)
+		_gun_panel_mat.set_shader_parameter(&"corner_radius", 12.0)
+		_gun_panel_mat.set_shader_parameter(&"border_width", 1.6)
+		_gun_panel_mat.set_shader_parameter(&"fill_color", COL_BG)
+		_gun_panel_mat.set_shader_parameter(&"dot_color", COL_DOT)
+		_gun_panel_mat.set_shader_parameter(&"border_color", COL_BORDER_IDLE)
+		_gun_panel.material = _gun_panel_mat
+	else:
+		_gun_panel.color = COL_BG
+	add_child(_gun_panel)
+
+	# 2. Smaller Curved Rectangle Ammo Panel (bottom-aligned beside curved square)
+	_ammo_panel = ColorRect.new()
+	_ammo_panel.name = "AmmoBoxPanel"
+	_ammo_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ammo_panel.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_ammo_panel.show_behind_parent = true
+	_ammo_panel.position = Vector2(gun_box_size + box_gap, size.y - ammo_box_size.y)
+	_ammo_panel.size = ammo_box_size
+	if panel_shader != null:
+		_ammo_panel_mat = ShaderMaterial.new()
+		_ammo_panel_mat.shader = panel_shader
+		_ammo_panel_mat.set_shader_parameter(&"panel_size", ammo_box_size)
+		_ammo_panel_mat.set_shader_parameter(&"corner_radius", 10.0)
+		_ammo_panel_mat.set_shader_parameter(&"border_width", 1.5)
+		_ammo_panel_mat.set_shader_parameter(&"fill_color", COL_BG)
+		_ammo_panel_mat.set_shader_parameter(&"dot_color", COL_DOT)
+		_ammo_panel_mat.set_shader_parameter(&"border_color", COL_BORDER_RELOAD)
+		_ammo_panel.material = _ammo_panel_mat
+	else:
+		_ammo_panel.color = COL_BG
+	add_child(_ammo_panel)
+
+	# 3. 360-Degree Reload Sweep Overlay (sits ON TOP of the gun sprite inside the curved square!)
+	_reload_overlay = ColorRect.new()
+	_reload_overlay.name = "ReloadSweepOverlay"
+	_reload_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_reload_overlay.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_reload_overlay.position = _gun_panel.position
+	_reload_overlay.size = _gun_panel.size
+	_reload_overlay.color = Color(0.0, 0.0, 0.0, 0.0)
+	if reload_shader != null:
+		_reload_mat = ShaderMaterial.new()
+		_reload_mat.shader = reload_shader
+		_reload_mat.set_shader_parameter(&"panel_size", _reload_overlay.size)
+		_reload_mat.set_shader_parameter(&"corner_radius", 12.0)
+		_reload_mat.set_shader_parameter(&"reload_progress", 1.0)
+		_reload_mat.set_shader_parameter(&"ready_flash", 0.0)
+		_reload_mat.set_shader_parameter(&"charge_progress", 0.0)
+		_reload_mat.set_shader_parameter(&"charge_ready", 0.0)
+		_reload_overlay.material = _reload_mat
+	add_child(_reload_overlay)
+
+
+func _preload_bullet_icons() -> void:
+	for key: StringName in AMMO_ICON_PATHS.keys():
+		var path_str: String = str(AMMO_ICON_PATHS[key])
+		if ResourceLoader.exists(path_str):
+			_bullet_icon_cache[key] = load(path_str) as Texture2D
+
+
+func _scan_assets_once() -> void:
+	if _assets_scanned:
+		return
+	_assets_scanned = true
+	_scan_dir_recursive("res://assets", 0)
+
+
+func _scan_dir_recursive(dir_path: String, depth: int) -> void:
+	if depth > 4:
+		return
+	var da := DirAccess.open(dir_path)
+	if da == null:
+		return
+	da.list_dir_begin()
+	var fname: String = da.get_next()
+	while fname != "":
+		if not fname.begins_with("."):
+			var full: String = dir_path.path_join(fname)
+			if da.current_is_dir():
+				_scan_dir_recursive(full, depth + 1)
+			elif fname.to_lower().ends_with(".png"):
+				var stem: String = fname.get_basename().to_lower()
+				if not _discovered_asset_pngs.has(stem):
+					_discovered_asset_pngs[stem] = full
+		fname = da.get_next()
+	da.list_dir_end()
+
+
+func _get_weapon_icon(weapon_id: StringName, paths: Array) -> Texture2D:
+	if _weapon_icon_cache.has(weapon_id):
+		return _weapon_icon_cache[weapon_id] as Texture2D
+
+	var found: Texture2D = null
+	var id_str: String = str(weapon_id)
+	var candidates: Array[String] = [
+		weapon_sprites_dir.path_join(id_str + ".png"),
+		weapon_sprites_dir.path_join(id_str + "_strip_320x40.png"),
+		weapon_sprites_dir.path_join(id_str + "_hover_strip_320x40.png"),
+	]
+	for p: Variant in paths:
+		candidates.append(str(p))
+
+	for cpath: String in candidates:
+		if ResourceLoader.exists(cpath):
+			found = load(cpath) as Texture2D
+			if found != null:
+				break
+
+	# Smart recursive fallback across res://assets/ so user-pasted PNGs work from any subfolder!
+	if found == null:
+		_scan_assets_once()
+		var key_lower: String = id_str.to_lower()
+		if _discovered_asset_pngs.has(key_lower):
+			var disc_path: String = str(_discovered_asset_pngs[key_lower])
+			if ResourceLoader.exists(disc_path):
+				found = load(disc_path) as Texture2D
+		else:
+			for stem: String in _discovered_asset_pngs.keys():
+				if stem.begins_with(key_lower) and not stem.contains("filmstrip") and not stem.contains("master"):
+					var disc_path: String = str(_discovered_asset_pngs[stem])
+					if ResourceLoader.exists(disc_path):
+						found = load(disc_path) as Texture2D
+						if found != null:
+							break
+
+	_weapon_icon_cache[weapon_id] = found
+	return found
 
 
 func _try_bind_weapon_mount() -> void:
@@ -69,10 +277,16 @@ func _try_bind_weapon_mount() -> void:
 			mount.weapon_state_updated.connect(_on_weapon_state_updated)
 		if mount.has_method(&"get_hud_state"):
 			_weapon_state = mount.get_hud_state()
+			_prev_reload_progress = float(_weapon_state.get("reload_progress", 1.0))
 			queue_redraw()
 
 
 func _on_weapon_state_updated(st: Dictionary) -> void:
+	var new_rel: float = float(st.get("reload_progress", 1.0 - float(st.get("cooldown_ratio", 0.0))))
+	# Trigger crisp brief ready-flash the moment the 360° reload arc finishes!
+	if _prev_reload_progress < 0.995 and new_rel >= 0.995:
+		_ready_flash = 1.0
+	_prev_reload_progress = new_rel
 	_weapon_state = st
 	queue_redraw()
 
@@ -82,14 +296,11 @@ func _update_corner_position() -> void:
 	position = Vector2(floorf(margin_bottom_left.x), floorf(vp.y - size.y - margin_bottom_left.y))
 
 
+# Compatibility stubs (health & fuel bars intentionally hidden for this minimal prototype)
 func set_hits(hits: int, p_max_hits: int = -1) -> void:
 	if p_max_hits > 0:
 		max_hits = p_max_hits
-	var clamped: int = clampi(hits, 0, max_hits)
-	if clamped < current_hits:
-		_hit_flash = 1.0
-	current_hits = clamped
-	queue_redraw()
+	current_hits = clampi(hits, 0, max_hits)
 
 
 func take_hit(amount: int = 1) -> void:
@@ -102,21 +313,6 @@ func heal_hit(amount: int = 1) -> void:
 
 func set_fuel_ratio(ratio: float) -> void:
 	fuel_ratio = clampf(ratio, 0.0, 1.0)
-	queue_redraw()
-
-
-func _get_weapon_icon(weapon_id: StringName, paths: Array) -> Texture2D:
-	if _weapon_icon_cache.has(weapon_id):
-		return _weapon_icon_cache[weapon_id] as Texture2D
-	var found: Texture2D = null
-	for p: Variant in paths:
-		var path_str: String = str(p)
-		if ResourceLoader.exists(path_str):
-			found = load(path_str) as Texture2D
-			if found != null:
-				break
-	_weapon_icon_cache[weapon_id] = found
-	return found
 
 
 func _process(delta: float) -> void:
@@ -124,179 +320,159 @@ func _process(delta: float) -> void:
 	if _weapon_mount == null or not is_instance_valid(_weapon_mount):
 		_try_bind_weapon_mount()
 
-	var needs_redraw: bool = false
-	if _hit_flash > 0.001:
-		_hit_flash = maxf(_hit_flash - delta * 4.5, 0.0)
-		needs_redraw = true
-	if fuel_ratio <= 0.22 or current_hits <= 1:
-		needs_redraw = true
-	var wid: StringName = _weapon_state.get("id", &"plasma_cannon")
-	var icon_paths: Array = _weapon_state.get("icon_paths", [])
-	var icon_tex: Texture2D = _get_weapon_icon(wid, icon_paths)
-	if icon_tex != null or bool(_weapon_state.get("charge_ready", false)) or bool(_weapon_state.get("is_firing", false)):
-		needs_redraw = true
-	if needs_redraw:
-		queue_redraw()
+	if _ready_flash > 0.001:
+		_ready_flash = maxf(_ready_flash - delta * 5.2, 0.0)
+
+	var rel_prog: float = clampf(float(_weapon_state.get("reload_progress", 1.0 - float(_weapon_state.get("cooldown_ratio", 0.0)))), 0.0, 1.0)
+	var charge_r: float = clampf(float(_weapon_state.get("charge_ratio", 0.0)), 0.0, 1.0)
+	var charge_ready: bool = bool(_weapon_state.get("charge_ready", false))
+	var accent: Color = _weapon_state.get("accent", COL_BORDER_READY)
+	var accent_hi: Color = _weapon_state.get("accent_hi", Color.WHITE)
+
+	if _reload_mat != null:
+		_reload_mat.set_shader_parameter(&"reload_progress", rel_prog)
+		_reload_mat.set_shader_parameter(&"ready_flash", _ready_flash)
+		_reload_mat.set_shader_parameter(&"charge_progress", charge_r)
+		_reload_mat.set_shader_parameter(&"charge_ready", 1.0 if charge_ready else 0.0)
+		_reload_mat.set_shader_parameter(&"accent_color", accent_hi if charge_ready else accent)
+
+	if _gun_panel_mat != null:
+		var b_col: Color = COL_BORDER_RELOAD if rel_prog < 0.995 else (accent_hi if charge_ready else COL_BORDER_IDLE)
+		if _ready_flash > 0.05:
+			b_col = b_col.lerp(Color.WHITE, _ready_flash * 0.75)
+		_gun_panel_mat.set_shader_parameter(&"border_color", b_col)
+
+	queue_redraw()
 
 
 func _draw() -> void:
-	var w: float = floorf(size.x)
-	_draw_weapon_panel(w, 0.0, 50.0)
-	_draw_vital_bars(w, 56.0, 68.0)
+	var sq_origin := Vector2(0.0, size.y - gun_box_size)
+	var ammo_origin := Vector2(gun_box_size + box_gap, size.y - ammo_box_size.y)
+
+	_draw_gun_box_contents(sq_origin)
+	_draw_ammo_box_contents(ammo_origin)
 
 
-func _draw_weapon_panel(w: float, top_y: float, h: float) -> void:
-	var panel_poly := PackedVector2Array([
-		Vector2(10, top_y + 2),
-		Vector2(w - 14, top_y + 2),
-		Vector2(w - 2, top_y + 14),
-		Vector2(w - 2, top_y + h - 4),
-		Vector2(w - 10, top_y + h),
-		Vector2(4, top_y + h),
-		Vector2(4, top_y + 10),
-	])
-	draw_colored_polygon(panel_poly, COL_BG)
-	var accent: Color = _weapon_state.get("accent", COL_ORANGE)
-	var accent_hi: Color = _weapon_state.get("accent_hi", COL_YELLOW_HI)
-	var ready_now: bool = bool(_weapon_state.get("charge_ready", false))
-	var firing_now: bool = bool(_weapon_state.get("is_firing", false))
-	var border_col: Color = accent_hi if (ready_now and sin(_time * 14.0) > 0.0) else (accent if firing_now else COL_FRAME_DIM)
-	for i: int in range(panel_poly.size()):
-		draw_line(panel_poly[i], panel_poly[(i + 1) % panel_poly.size()], border_col, 2.0, false)
-
-	# 40x40 Gun Icon Slot (auto-animates your 8-frame 320x40 PNG strip from res://assets/weapons/<id>.png)
-	var icon_rect := Rect2(8.0, top_y + 5.0, 40.0, 40.0)
-	draw_rect(icon_rect, COL_EMPTY, true)
+func _draw_gun_box_contents(origin: Vector2) -> void:
+	# 1. Animated 8-frame gun sprite rendered at crisp 2x integer pixel scale (80x80 inside 92x92 box)
 	var wid: StringName = _weapon_state.get("id", &"plasma_cannon")
 	var icon_paths: Array = _weapon_state.get("icon_paths", [])
 	var tex: Texture2D = _get_weapon_icon(wid, icon_paths)
+	var sprite_draw_size: float = 80.0
+	var pad: float = floorf((gun_box_size - sprite_draw_size) * 0.5)
+	var dst_rect := Rect2(origin.x + pad, origin.y + pad, sprite_draw_size, sprite_draw_size)
+
 	if tex != null:
 		var tw: float = float(tex.get_width())
 		var th: float = float(tex.get_height())
 		var nframes: int = maxi(int(roundf(tw / maxf(th, 1.0))), 1)
-		var frame_idx: int = int(floorf(_time * _icon_anim_fps)) % nframes
+		var frame_idx: int = int(floorf(_time * gun_anim_fps)) % nframes
 		var fw: float = tw / float(nframes)
-		draw_texture_rect_region(tex, icon_rect, Rect2(float(frame_idx) * fw, 0.0, fw, th))
+		draw_texture_rect_region(tex, dst_rect, Rect2(float(frame_idx) * fw, 0.0, fw, th))
 	else:
-		var c: Vector2 = icon_rect.get_center()
-		draw_circle(c, 9.0, accent)
-		draw_circle(c, 4.5, accent_hi)
-	draw_rect(icon_rect, accent_hi if (ready_now or firing_now) else COL_FRAME, false, 1.5)
+		# Clean minimal fallback badge only if gun sprite PNG has not been imported yet
+		var c: Vector2 = dst_rect.get_center()
+		var accent: Color = _weapon_state.get("accent", COL_YELLOW)
+		var accent_hi: Color = _weapon_state.get("accent_hi", Color.WHITE)
+		draw_circle(c, 16.0, Color(accent.r, accent.g, accent.b, 0.25))
+		draw_arc(c, 16.0, 0.0, TAU, 24, accent, 2.0, false)
+		draw_circle(c, 6.0, accent_hi)
 
-	# Weapon Label + Hotkey [1]-[0]
-	var font: Font = ThemeDB.fallback_font
+	# 2. Minimal crisp hotkey digit tucked in top-left corner inside the curved square
 	var slot_lbl: String = str(_weapon_state.get("slot_label", str(int(_weapon_state.get("slot", 1)))))
-	var wname: String = str(_weapon_state.get("name", "PLASMA CANNON"))
-	var label_col: Color = accent_hi if ready_now else Color("#ede6ff")
-	draw_string(font, Vector2(56.0, top_y + 20.0), "[%s] %s" % [slot_lbl, wname], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, label_col)
+	_draw_pixel_text(origin + Vector2(9.0, 8.0), slot_lbl, COL_TEXT_DIM, 2)
 
-	# Photon Scythe 3-Hit Combo Pips (L -> R -> DUAL)
+
+func _draw_ammo_box_contents(origin: Vector2) -> void:
+	var rw: float = ammo_box_size.x
+	var ammo: int = int(_weapon_state.get("ammo", 0))
+	var max_ammo: int = maxi(int(_weapon_state.get("max_ammo", 1)), 1)
+	var ammo_ratio: float = clampf(float(ammo) / float(max_ammo), 0.0, 1.0)
+	var ammo_type: StringName = _weapon_state.get("ammo_type", &"plasma")
+	var ammo_label: String = str(_weapon_state.get("ammo_label", "PLASMA"))
+	var accent: Color = _weapon_state.get("accent", COL_YELLOW)
+	var accent_hi: Color = _weapon_state.get("accent_hi", Color.WHITE)
+
+	# 1. Top Row: Minimal ammo type tag (left) + crisp numeric count (right)
+	_draw_pixel_text(origin + Vector2(12.0, 9.0), ammo_label, COL_TEXT_DIM, 2)
+
+	# Optional minimal 3-pip combo indicator when Photon Scythe is equipped
 	var combo_step: int = int(_weapon_state.get("combo_step", -1))
 	if combo_step >= 0:
 		var combo_active: bool = bool(_weapon_state.get("combo_active", false))
+		var lbl_end_x: float = origin.x + 12.0 + _measure_pixel_text(ammo_label, 2) + 8.0
 		for ci: int in range(3):
-			var cx: float = w - 48.0 + float(ci) * 11.0
-			var cy: float = top_y + 11.0
-			var pip_rect := Rect2(cx, cy, 8.0, 8.0)
+			var p_rect := Rect2(lbl_end_x + float(ci) * 8.0, origin.y + 11.0, 5.0, 5.0)
 			var is_next: bool = (ci == combo_step)
 			var is_done: bool = (combo_active and ci < combo_step)
-			var pcol: Color = accent_hi if is_next else (accent if is_done else COL_EMPTY)
-			draw_rect(pip_rect, pcol, true)
-			draw_rect(pip_rect, COL_FRAME if (is_next or is_done) else COL_FRAME_DIM, false, 1.0)
+			var pcol: Color = accent_hi if is_next else (accent if is_done else Color("#1c1532"))
+			draw_rect(p_rect, pcol, true)
 
-	# Cooldown or Charge Bar
-	var bar_x: float = 56.0
-	var bar_y: float = top_y + 29.0
-	var bar_w: float = w - 72.0
-	var bar_h: float = 11.0
-	draw_rect(Rect2(bar_x, bar_y, bar_w, bar_h), COL_EMPTY, true)
+	var cur_str: String = str(ammo)
+	var max_str: String = "/%d" % max_ammo
+	var w_max: float = _measure_pixel_text(max_str, 2)
+	var w_cur: float = _measure_pixel_text(cur_str, 2)
+	var cur_col: Color = COL_CRIT if ammo <= 0 else (COL_YELLOW if ammo_ratio <= 0.30 else COL_TEXT_MAIN)
 
-	var charge_r: float = float(_weapon_state.get("charge_ratio", 0.0))
-	var cd_r: float = float(_weapon_state.get("cooldown_ratio", 0.0))
-	var is_charge: bool = bool(_weapon_state.get("is_charge_weapon", false))
+	var right_edge: float = origin.x + rw - 12.0
+	_draw_pixel_text(Vector2(right_edge - w_max, origin.y + 9.0), max_str, COL_TEXT_MUTED, 2)
+	_draw_pixel_text(Vector2(right_edge - w_max - w_cur - 2.0, origin.y + 9.0), cur_str, cur_col, 2)
 
-	if is_charge and (charge_r > 0.001 or ready_now or firing_now):
-		var fill_w: float = floorf((bar_w - 4.0) * clampf(charge_r, 0.0, 1.0))
-		var ch_col: Color = accent_hi if ready_now else accent
-		if fill_w > 0.0:
-			draw_rect(Rect2(bar_x + 2.0, bar_y + 2.0, fill_w, bar_h - 4.0), ch_col, true)
-		if ready_now:
-			draw_string(font, Vector2(bar_x + bar_w - 46.0, top_y + 20.0), "READY", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, accent_hi)
-	else:
-		var ready_ratio: float = 1.0 - cd_r
-		var fill_w: float = floorf((bar_w - 4.0) * clampf(ready_ratio, 0.0, 1.0))
-		var fill_c: Color = accent if cd_r > 0.01 else accent_hi.lerp(accent, 0.45)
-		if fill_w > 0.0:
-			draw_rect(Rect2(bar_x + 2.0, bar_y + 2.0, fill_w, bar_h - 4.0), fill_c, true)
+	# Subtle 1px horizontal hairline divider
+	draw_rect(Rect2(origin.x + 10.0, origin.y + 24.0, rw - 20.0, 1.0), COL_DIVIDER, true)
 
-	draw_rect(Rect2(bar_x, bar_y, bar_w, bar_h), COL_FRAME_DIM, false, 1.5)
+	# 2. Bottom Row: 10 Dotted Lines & Native 16x16 Bullet Sprites Fullness Indicator!
+	# Example: 10 dotted lines and 30% ammo left -> 3 bullet sprites + 7 dotted lines!
+	var slots: int = maxi(ammo_indicator_slots, 1)
+	var filled_bullets: int = 0
+	if ammo > 0:
+		filled_bullets = clampi(int(ceilf(ammo_ratio * float(slots) - 0.0001)), 1, slots)
+
+	var bullet_tex: Texture2D = _bullet_icon_cache.get(ammo_type, null) as Texture2D
+	var slot_step: float = floorf((rw - 24.0) / float(slots))
+	var start_x: float = origin.x + floorf((rw - slot_step * float(slots)) * 0.5)
+	var slot_y: float = origin.y + 31.0
+
+	for i: int in range(slots):
+		var sx: float = start_x + float(i) * slot_step
+		var cx: float = sx + floorf(slot_step * 0.5)
+		if i < filled_bullets:
+			if bullet_tex != null:
+				draw_texture_rect(bullet_tex, Rect2(floorf(cx - 8.0), slot_y, 16.0, 16.0), false)
+			else:
+				# Crisp fallback pixel bullet diamond if icon texture is missing
+				draw_rect(Rect2(cx - 3.0, slot_y + 3.0, 6.0, 10.0), accent, true)
+				draw_rect(Rect2(cx - 1.0, slot_y + 1.0, 2.0, 4.0), accent_hi, true)
+			# Subtle 2x2 lit anchor pip right underneath active bullet
+			draw_rect(Rect2(cx - 1.0, slot_y + 18.0, 2.0, 2.0), accent, true)
+		else:
+			# Crisp minimal vertical dotted line (4 stacked 2x2 pixel dots) representing empty ammo slot!
+			for d_i: int in range(4):
+				var dy: float = slot_y + 2.0 + float(d_i) * 4.0
+				draw_rect(Rect2(cx - 1.0, dy, 2.0, 2.0), COL_DOTTED, true)
+			draw_rect(Rect2(cx - 1.0, slot_y + 18.0, 2.0, 2.0), COL_DOTTED_BASE, true)
 
 
-func _draw_vital_bars(w: float, top_y: float, h: float) -> void:
-	var hub_c := Vector2(20.0, floorf(top_y + h * 0.5))
-	var hull_poly := PackedVector2Array([
-		Vector2(20, top_y + 6),
-		Vector2(w - 14, top_y + 6),
-		Vector2(w - 2, top_y + 18),
-		Vector2(w - 2, top_y + h - 10),
-		Vector2(w - 12, top_y + h - 2),
-		Vector2(20, top_y + h - 2),
-		Vector2(4, top_y + h - 18),
-		Vector2(4, top_y + 22),
-	])
-	draw_colored_polygon(hull_poly, COL_BG)
-	for i: int in range(hull_poly.size()):
-		draw_line(hull_poly[i], hull_poly[(i + 1) % hull_poly.size()], COL_FRAME_DIM, 2.0, false)
+func _draw_pixel_text(pos: Vector2, text: String, col: Color, px_scale: int = 2) -> void:
+	var upper: String = text.to_upper()
+	var cx: float = floorf(pos.x)
+	var cy: float = floorf(pos.y)
+	var s: float = float(px_scale)
+	for i: int in range(upper.length()):
+		var ch: String = upper.substr(i, 1)
+		var rows: Array = GLYPHS_3X5.get(ch, GLYPHS_3X5[" "])
+		for r: int in range(5):
+			var bits: int = int(rows[r])
+			if (bits & 4) != 0:
+				draw_rect(Rect2(cx, cy + float(r) * s, s, s), col, true)
+			if (bits & 2) != 0:
+				draw_rect(Rect2(cx + s, cy + float(r) * s, s, s), col, true)
+			if (bits & 1) != 0:
+				draw_rect(Rect2(cx + s * 2.0, cy + float(r) * s, s, s), col, true)
+		cx += s * 4.0
 
-	var hub_col: Color = COL_CRIT if (current_hits <= 1 and sin(_time * 8.0) > 0.0) else COL_FRAME
-	draw_circle(hub_c, 13.0, Color("#140f28"))
-	draw_arc(hub_c, 13.0, 0.0, TAU, 24, hub_col, 2.0, false)
-	draw_circle(hub_c, 5.0, COL_YELLOW if fuel_ratio > 0.2 else COL_CRIT)
 
-	var bar_x: float = 42.0
-	var bar_w: float = w - 58.0
-	var hp_y: float = top_y + 13.0
-	var hp_h: float = 16.0
-	var gap: float = 5.0
-	var count: int = maxi(max_hits, 1)
-	var pip_w: float = floorf((bar_w - gap * float(count - 1)) / float(count))
-
-	for i: int in range(count):
-		var px: float = floorf(bar_x + float(i) * (pip_w + gap))
-		var slant: float = 4.0
-		var poly := PackedVector2Array([
-			Vector2(px + slant, hp_y),
-			Vector2(px + pip_w + slant, hp_y),
-			Vector2(px + pip_w, hp_y + hp_h),
-			Vector2(px, hp_y + hp_h),
-		])
-		var filled: bool = i < current_hits
-		var fill_col: Color = COL_MINT if current_hits > 1 else COL_CRIT
-		if _hit_flash > 0.01 and filled:
-			fill_col = fill_col.lerp(Color.WHITE, _hit_flash * 0.75)
-		draw_colored_polygon(poly, fill_col if filled else COL_EMPTY)
-		if filled:
-			draw_line(poly[0] + Vector2(1, 1), poly[1] + Vector2(-1, 1), COL_MINT_HI, 2.0, false)
-		var border: Color = COL_FRAME if filled else COL_FRAME_DIM
-		for k: int in range(4):
-			draw_line(poly[k], poly[(k + 1) % 4], border, 1.5, false)
-
-	var fuel_y: float = top_y + 38.0
-	var fuel_h: float = 14.0
-	var fuel_rect := Rect2(bar_x, fuel_y, bar_w, fuel_h)
-	draw_rect(fuel_rect, COL_EMPTY, true)
-
-	var fill_w: float = floorf((bar_w - 4.0) * clampf(fuel_ratio, 0.0, 1.0))
-	var fuel_col: Color = COL_YELLOW if fuel_ratio > 0.22 else (COL_CRIT if sin(_time * 8.0) > 0.0 else COL_YELLOW)
-	if fill_w > 0.0:
-		draw_rect(Rect2(bar_x + 2.0, fuel_y + 2.0, fill_w, fuel_h - 4.0), fuel_col, true)
-		draw_rect(Rect2(bar_x + 2.0, fuel_y + 2.0, fill_w, 2.0), COL_YELLOW_HI, true)
-
-	for t_i: int in range(1, 8):
-		var tx: float = floorf(bar_x + bar_w * (float(t_i) / 8.0))
-		draw_rect(Rect2(tx, fuel_y + 2.0, 1.0, fuel_h - 4.0), Color(COL_BG, 0.55), true)
-
-	draw_rect(Rect2(bar_x, fuel_y, bar_w, 2.0), COL_FRAME, true)
-	draw_rect(Rect2(bar_x, fuel_y + fuel_h - 2.0, bar_w, 2.0), COL_FRAME, true)
-	draw_rect(Rect2(bar_x, fuel_y, 2.0, fuel_h), COL_FRAME, true)
-	draw_rect(Rect2(bar_x + bar_w - 2.0, fuel_y, 2.0, fuel_h), COL_FRAME, true)
+func _measure_pixel_text(text: String, px_scale: int = 2) -> float:
+	if text.is_empty():
+		return 0.0
+	return float(text.length() * 4 * px_scale - px_scale)
