@@ -34,7 +34,7 @@ var _mat: ShaderMaterial
 func _ready() -> void:
 	add_to_group(&"resource_chunks")
 
-	collision_layer = 4
+	collision_layer = 16
 	collision_mask = 2
 	gravity_scale = 0.0
 	# Lock 2D Z-spin so the shader's 3D volumetric rotation tumbles cleanly without fighting it

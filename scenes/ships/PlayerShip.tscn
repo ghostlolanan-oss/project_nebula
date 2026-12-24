@@ -2,17 +2,17 @@
 
 [ext_resource type="Script" uid="uid://b32yrmsdwhm6h" path="res://scenes/ships/player_ship.gd" id="1_56ra1"]
 [ext_resource type="Script" uid="uid://btqjl24qs6std" path="res://scenes/ships/tether_collector.gd" id="3_fslwh"]
-[ext_resource type="Texture2D" uid="uid://bhhrgx03go7fm" path="res://assets/PlayerShips/ship2_crescent_green_64x64_strafe_sheet_576x64.png" id="3_vmtu6"]
-[ext_resource type="Texture2D" uid="uid://c2dyohkoew2dm" path="res://assets/PlayerShips/ship2_crescent_green_64x64_strafe_normal_576x64.png" id="4_r3tre"]
+[ext_resource type="Texture2D" uid="uid://na4lrc8e6okf" path="res://assets/PlayerShips/ship2_v13_strike_cruiser_80x80_strafe_sheet_720x80.png" id="3_r3tre"]
+[ext_resource type="Texture2D" uid="uid://bw4x53s2hori1" path="res://assets/PlayerShips/ship2_v13_strike_cruiser_80x80_strafe_normal_720x80.png" id="4_6o7fn"]
 [ext_resource type="Script" uid="uid://c3i2gk3tg2toj" path="res://scenes/ships/ship_thruster.gd" id="5_vmtu6"]
-[ext_resource type="Script" path="res://scenes/weapons/player_weapon_mount.gd" id="6_wpmnt"]
+[ext_resource type="Script" uid="uid://dyvbfq4wwo7a5" path="res://scenes/weapons/player_weapon_mount.gd" id="6_wpmnt"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_fpfgm"]
 radius = 25.0
 
 [sub_resource type="CanvasTexture" id="CanvasTexture_fpfgm"]
-diffuse_texture = ExtResource("3_vmtu6")
-normal_texture = ExtResource("4_r3tre")
+diffuse_texture = ExtResource("3_r3tre")
+normal_texture = ExtResource("4_6o7fn")
 texture_filter = 3
 
 [node name="PlayerShip" type="CharacterBody2D" unique_id=57422181]
@@ -49,6 +49,5 @@ script = ExtResource("5_vmtu6")
 position = Vector2(5, 29)
 script = ExtResource("5_vmtu6")
 
-[node name="WeaponMount" type="Node2D" parent="."]
+[node name="WeaponMount" type="Node2D" parent="." unique_id=1106948529]
 script = ExtResource("6_wpmnt")
-muzzle_local_offset = Vector2(0, -44)
