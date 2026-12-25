@@ -69,9 +69,20 @@ const WEAPON_CARD_META: Dictionary = {
 
 const AMMO_SHOP_ITEMS: Array[Dictionary] = [
 	{"id": &"plasma",    "label": "PLASMA",   "pack": 10, "max": 40, "cost": 25, "accent": Color("#ff9436")},
-	{"id": &"ion_cells", "label": "ION",      "pack": 2,  "max": 10, "cost": 40, "accent": Color("#5cd8ff")},
 	{"id": &"slugs",     "label": "SLUGS",    "pack": 15, "max": 60, "cost": 20, "accent": Color("#66e0ff")},
+	{"id": &"ion_cells", "label": "ION",      "pack": 2,  "max": 10, "cost": 40, "accent": Color("#5cd8ff")},
 	{"id": &"photonic",  "label": "PHOTONIC", "pack": 10, "max": 40, "cost": 35, "accent": Color("#d8a8ff")},
+	{"id": &"nuke",      "label": "NUKE",     "pack": 2,  "max": 10, "cost": 65, "accent": Color("#ff7b24")},
+]
+
+# Tiered Guns Shop Catalog (Tier I unlocked; Tier II locked until civilization_tier >= 2)
+const GUN_SHOP_CATALOG: Array[Dictionary] = [
+	{"id": &"plasma_cannon", "display": "PLASMA PULSE", "tier": 1, "cost": 350},
+	{"id": &"mag_pulse",     "display": "MAG PULSE",    "tier": 1, "cost": 400},
+	{"id": &"plasma_nuke",   "display": "PLASMA NUKE",  "tier": 1, "cost": 650},
+	{"id": &"railgun",       "display": "RAILGUN",      "tier": 2, "cost": 450},
+	{"id": &"mag_nuke",      "display": "MAG NUKE",     "tier": 2, "cost": 700},
+	{"id": &"plasma_laser",  "display": "PLASMA LASER", "tier": 2, "cost": 500},
 ]
 
 # Closed/folded orbital square region inside each 800x600 (8x6, 100x100/frame) albedo sheet:
@@ -82,6 +93,26 @@ const ORBITAL_SHOP_ITEMS: Array[Dictionary] = [
 	{"id": &"siphon",   "name": "SIPHON",   "cost": 450, "accent": Color("#5cd8ff"), "tex": "res://assets/orbital_siphon/orbital_siphon_albedo.png"},
 	{"id": &"research", "name": "RESEARCH", "cost": 600, "accent": Color("#b98eff"), "tex": "res://assets/orbital_research/orbital_research_albedo.png"},
 	{"id": &"furnace",  "name": "FURNACE",  "cost": 750, "accent": Color("#ff9436"), "tex": "res://assets/orbital_furnace/orbital_furnace_albedo.png"},
+]
+
+# Market Exchange Catalogs (Prices, Demand & Supply vary dynamically per inspected planet!)
+const MARKET_RESOURCES: Array[Dictionary] = [
+	{"id": &"silica",  "sym": "Si", "name": "SILICA",  "base_price": 22, "accent": Color("#73c4f0")},
+	{"id": &"ferrum",  "sym": "Fe", "name": "FERRUM",  "base_price": 26, "accent": Color("#96a2b4")},
+	{"id": &"oxa",     "sym": "O",  "name": "OXA",     "base_price": 30, "accent": Color("#389de8")},
+	{"id": &"ndymium", "sym": "Nd", "name": "NDYMIUM", "base_price": 44, "accent": Color("#5aa8e6")},
+	{"id": &"hydro",   "sym": "H",  "name": "HYDRO",   "base_price": 24, "accent": Color("#4a78c2")},
+	{"id": &"nevun",   "sym": "Ne", "name": "NEVUN",   "base_price": 62, "accent": Color("#26cc72")},
+	{"id": &"aurum",   "sym": "Au", "name": "AURUM",   "base_price": 78, "accent": Color("#e6c260")},
+]
+
+const MARKET_COMPONENTS: Array[Dictionary] = [
+	{"id": &"sio2_wafer",  "sym": "SiO2", "name": "SIO2 WAFER",  "base_price": 115, "icon": 0, "accent": Color("#73c4f0")},
+	{"id": &"alloy_plate", "sym": "FeTi", "name": "ALLOY PLATE", "base_price": 140, "icon": 1, "accent": Color("#9ca8bd")},
+	{"id": &"cryo_cell",   "sym": "H2O",  "name": "CRYO CELL",   "base_price": 130, "icon": 2, "accent": Color("#58b8f0")},
+	{"id": &"flux_coil",   "sym": "NdFe", "name": "FLUX COIL",   "base_price": 195, "icon": 3, "accent": Color("#5cd8ff")},
+	{"id": &"optic_lens",  "sym": "SiNe", "name": "OPTIC LENS",  "base_price": 225, "icon": 4, "accent": Color("#9a8cbf")},
+	{"id": &"microchip",   "sym": "SiAu", "name": "MICROCHIP",   "base_price": 260, "icon": 5, "accent": Color("#d4b86a")},
 ]
 
 const ICON_HEALTH_PATH := "res://assets/pda/icon_health.png"
@@ -130,14 +161,16 @@ const GLYPHS_SLEEK_4X7: Dictionary = {
 	"y": [0, 0, 9, 9, 7, 1, 6], "z": [0, 0, 15, 1, 6, 8, 15],
 }
 
-# Ship & Floating Bay visual scales (0.5x ship holo, 2.0x floating bay text boxes)
-const SHIP_HOLO_SCALE: float = 0.5
-const FLOATING_BOX_SCALE: float = 2.0
+# Ship & Floating Bay visual scales (+20% across the board: 0.60x ship holo, 1.44x floating bay boxes)
+const SHIP_HOLO_SCALE: float = 0.60
+const FLOATING_BOX_SCALE: float = 1.44
 
-# Base 1x slot dimensions inside the 2.0x-scaled floating bays (116x116 px on screen at 1080p)
+# Base 1x slot & card dimensions inside 1.44x floating bays (~84x84 px slots, ~79x79 px cards on screen)
 const BAY_SLOT_SIZE_PX: float = 58.0
-const CARD_VISUAL_SCALE: float = 1.16 # 55 px base card (110 px at 2x) inside 58 px base slot
-const PLANET_CARD_SCALE: float = 1.40 # 67 px cards in Planet PDA Native Resources
+const CARD_VISUAL_SCALE: float = 1.16 # 55 px card inside 58 px slot
+const RESOURCE_CHUNK_SCREEN_RAD: float = 25.3 # Preserves exact v19 on-screen 3D chunk visual size (55 * 0.23 * 2.0)
+const PLANET_CARD_SCALE: float = 1.40
+const MAX_STORAGE_STACK: int = 20
 
 # 3 High-Quality 240x240 2.5D Top-Down Sliced Holo Ship Silhouettes
 # Anchors sit directly on each ship's hull boundaries (normalized 0..1 on the 240x240 sprite)
@@ -226,6 +259,7 @@ enum TabMode { SHIP_AND_CARGO, PLANET_PDA, GALAXY_MAP }
 @export_enum("v11", "v13", "v15") var active_ship_id: String = "v13"
 @export var credits: int = 2450
 @export var civilization_tier: int = 1 # Shipyard unlocks at Tier >= 2
+@export var max_stack_size: int = MAX_STORAGE_STACK
 
 # Synced by player_weapon_mount.gd (`"projectile_counts" in pda`)
 var projectile_counts: Dictionary = {
@@ -296,9 +330,24 @@ var _planet_meta_lbl: PixelLabel
 var _planet_lore_lbl: PixelLabel
 var _native_res_strip: NativeResourcesStrip
 var _quest_list_vb: VBoxContainer
+var _quest_rows: Array[DonutQuestRow] = []
+var _quest_minimap: QuestObjectiveMinimap
+var _shipyard_panel: ShipyardPreviewPanel
+var _market_strip: HBoxContainer = null
+var _market_mode_btn_res: PixelButton = null
+var _market_mode_btn_comp: PixelButton = null
+var _market_header_lbl: PixelLabel = null
+var _market_mode: StringName = &"resources"
+var _market_quotes: Dictionary = {} # item_id -> Dictionary (buy_price, sell_price, demand, supply, ...)
+var _market_cards: Dictionary = {}  # item_id -> MarketItemCard
+var _tx_terminal: ShopTransactionTerminal = null
+var _shop_cargo_bay: HudSlotBay = null
+var _component_inventory: Dictionary = {&"sio2_wafer": 3, &"alloy_plate": 2}
 var _ammo_buttons: Dictionary = {}
 var _gun_shop_slots: Dictionary = {}
 var _owned_weapons: Dictionary = {&"plasma_cannon": true}
+var _seeded_starter_cargo: bool = false
+var _using_sample_cargo: bool = false
 
 
 # ==============================================================================
@@ -435,8 +484,6 @@ func _on_inventory_changed(res_type: StringName, new_amount: int, delta: int) ->
 	if delta > 0:
 		log_message("ACQUIRED +%d %s (TOT:%d)" % [delta, str(res_type).to_upper(), new_amount], COL_HIGHLIGHT)
 	_sync_cargo_from_inventory()
-	if _native_res_strip != null:
-		_native_res_strip.refresh_counts()
 	_refresh_quests()
 
 
@@ -503,8 +550,13 @@ func _process(delta: float) -> void:
 	_time += delta
 	if _ship_star_bg != null and current_tab == TabMode.SHIP_AND_CARGO:
 		_ship_star_bg.step_animation(_time)
-	if _planet_stage != null and current_tab == TabMode.PLANET_PDA:
-		_planet_stage.step_animation(_time)
+	if current_tab == TabMode.PLANET_PDA:
+		if _planet_stage != null:
+			_planet_stage.step_animation(_time)
+		if _quest_minimap != null:
+			_quest_minimap.step_animation(_time)
+		if _shipyard_panel != null:
+			_shipyard_panel.step_animation(_time)
 
 
 func _set_pda_open(open: bool) -> void:
@@ -557,6 +609,8 @@ func _switch_tab(mode: TabMode) -> void:
 			minimap_ref.set_pda_embedded(false)
 			minimap_ref.visible = not _is_open
 
+	if mode == TabMode.PLANET_PDA:
+		_mirror_cargo_to_shop()
 	var tab_name: StringName = &"ship" if mode == TabMode.SHIP_AND_CARGO else (&"planet" if mode == TabMode.PLANET_PDA else &"galaxy_map")
 	tab_changed.emit(tab_name)
 
@@ -610,15 +664,32 @@ func _clear_held_item() -> void:
 	_held_origin_idx = -1
 	if _cargo_cursor != null:
 		_cargo_cursor.clear_held()
+	_mirror_cargo_to_shop()
 
 
 func _cancel_pickup() -> void:
 	if _held_item.is_empty():
 		return
+	var cap: int = maxi(max_stack_size, 1)
 	var target_bay: HudSlotBay = _cargo_hold_bay if _held_origin_bay == &"cargo" else (_mod_slots_bay if _held_origin_bay == &"mods" else null)
-	if target_bay != null and _held_origin_idx >= 0 and target_bay.get_slot_item(_held_origin_idx).is_empty():
-		target_bay.set_slot_item(_held_origin_idx, _held_item)
-	elif _cargo_hold_bay != null:
+	if target_bay != null and _held_origin_idx >= 0:
+		var orig: Dictionary = target_bay.get_slot_item(_held_origin_idx)
+		if orig.is_empty():
+			target_bay.set_slot_item(_held_origin_idx, _held_item)
+			_clear_held_item()
+			return
+		elif str(orig.get("kind", "resource")) == "resource" and str(_held_item.get("kind", "resource")) == "resource" and (orig.get("res_id", &"") as StringName) == (_held_item.get("res_id", &"") as StringName):
+			var merged_qty: int = int(orig.get("qty", 0)) + int(_held_item.get("qty", 0))
+			orig["qty"] = mini(merged_qty, cap)
+			target_bay.set_slot_item(_held_origin_idx, orig)
+			var rem: int = merged_qty - cap
+			if rem > 0 and _cargo_hold_bay != null:
+				var rem_item: Dictionary = _held_item.duplicate()
+				rem_item["qty"] = rem
+				_cargo_hold_bay.place_in_first_empty(rem_item)
+			_clear_held_item()
+			return
+	if _cargo_hold_bay != null:
 		_cargo_hold_bay.place_in_first_empty(_held_item)
 	_clear_held_item()
 
@@ -628,6 +699,7 @@ func _on_bay_slot_clicked(bay_id: StringName, slot_idx: int) -> void:
 	if bay == null:
 		return
 	var clicked: Dictionary = bay.get_slot_item(slot_idx)
+	var cap: int = maxi(max_stack_size, 1)
 
 	if not _held_item.is_empty() and bay_id == &"mods" and str(_held_item.get("kind", "resource")) == "resource":
 		log_message("MOD SLOTS REQUIRE MODULE CARDS", COL_TEXT_DIM)
@@ -641,17 +713,78 @@ func _on_bay_slot_clicked(bay_id: StringName, slot_idx: int) -> void:
 		var lbl: String = str(clicked.get("res_id", clicked.get("item_id", "ITEM"))).to_upper()
 		log_message("PICKED UP %s" % lbl, COL_HIGHLIGHT)
 	else:
+		# Merge identical resource stacks up to max_stack_size (20)
+		var held_is_res: bool = str(_held_item.get("kind", "resource")) == "resource"
+		var target_is_res: bool = (not clicked.is_empty()) and str(clicked.get("kind", "resource")) == "resource"
+		if held_is_res and target_is_res and (_held_item.get("res_id", &"") as StringName) == (clicked.get("res_id", &"") as StringName):
+			var q_slot: int = int(clicked.get("qty", 0))
+			var q_held: int = int(_held_item.get("qty", 0))
+			if q_slot < cap:
+				var transfer: int = mini(q_held, cap - q_slot)
+				var merged: Dictionary = clicked.duplicate()
+				merged["qty"] = q_slot + transfer
+				bay.set_slot_item(slot_idx, merged)
+				var rem: int = q_held - transfer
+				var res_lbl: String = str(_held_item.get("res_id", &"")).to_upper()
+				if rem <= 0:
+					log_message("MERGED %s (%d/%d)" % [res_lbl, q_slot + transfer, cap], COL_TEXT_NORMAL)
+					_clear_held_item()
+				else:
+					var left_item: Dictionary = _held_item.duplicate()
+					left_item["qty"] = rem
+					_set_held_item(left_item, _held_origin_bay, _held_origin_idx)
+					log_message("STACK FULL %s (%d/%d)" % [res_lbl, cap, cap], COL_HIGHLIGHT)
+				return
+
 		var prev_target: Dictionary = clicked.duplicate()
-		bay.set_slot_item(slot_idx, _held_item)
-		var placed_lbl: String = str(_held_item.get("res_id", _held_item.get("item_id", "ITEM"))).to_upper()
+		var to_place: Dictionary = _held_item.duplicate()
+		var overflow: int = 0
+		if held_is_res and int(to_place.get("qty", 0)) > cap:
+			overflow = int(to_place["qty"]) - cap
+			to_place["qty"] = cap
+
+		bay.set_slot_item(slot_idx, to_place)
+		var placed_lbl: String = str(to_place.get("res_id", to_place.get("item_id", "ITEM"))).to_upper()
 		if prev_target.is_empty():
 			var bay_name: String = "CARGO" if bay_id == &"cargo" else "MOD"
 			log_message("STORED %s IN %s %02d" % [placed_lbl, bay_name, slot_idx + 1], COL_TEXT_NORMAL)
-			_clear_held_item()
+			_mirror_cargo_to_shop()
+			if overflow > 0:
+				var rem_item: Dictionary = _held_item.duplicate()
+				rem_item["qty"] = overflow
+				_set_held_item(rem_item, _held_origin_bay, _held_origin_idx)
+			else:
+				_clear_held_item()
 		else:
 			_set_held_item(prev_target, bay_id, slot_idx)
 			var swap_lbl: String = str(prev_target.get("res_id", prev_target.get("item_id", "ITEM"))).to_upper()
 			log_message("SWAPPED WITH %s" % swap_lbl, COL_HIGHLIGHT)
+			_mirror_cargo_to_shop()
+
+
+func _on_bay_slot_split_clicked(bay_id: StringName, slot_idx: int) -> void:
+	if not _held_item.is_empty():
+		return
+	var bay: HudSlotBay = _cargo_hold_bay if bay_id == &"cargo" else _mod_slots_bay
+	if bay == null:
+		return
+	var clicked: Dictionary = bay.get_slot_item(slot_idx)
+	if clicked.is_empty() or str(clicked.get("kind", "resource")) != "resource":
+		return
+	var qty: int = int(clicked.get("qty", 0))
+	if qty < 2:
+		return
+	var take_qty: int = qty / 2
+	var stay_qty: int = qty - take_qty
+	var stay_item: Dictionary = clicked.duplicate()
+	stay_item["qty"] = stay_qty
+	bay.set_slot_item(slot_idx, stay_item)
+	var held_split: Dictionary = clicked.duplicate()
+	held_split["qty"] = take_qty
+	_set_held_item(held_split, bay_id, slot_idx)
+	var lbl: String = str(clicked.get("res_id", &"")).to_upper()
+	log_message("SPLIT %s x%d" % [lbl, take_qty], COL_HIGHLIGHT)
+	_mirror_cargo_to_shop()
 
 
 func _on_weapon_bay_clicked() -> void:
@@ -952,10 +1085,12 @@ func _build_ship_workspace() -> Control:
 
 	_mod_slots_bay = HudSlotBay.new(&"mods", "MOD SLOTS", 4, 4, _panel_shader)
 	_mod_slots_bay.slot_clicked.connect(_on_bay_slot_clicked)
+	_mod_slots_bay.slot_split_clicked.connect(_on_bay_slot_split_clicked)
 	_ship_stage.add_floating_bay("mods", "MOD SLOTS", _mod_slots_bay, false, 1, 0.48, 2.95, Vector2(0.66, 0.88), Vector2(3.0, 3.4))
 
 	_cargo_hold_bay = HudSlotBay.new(&"cargo", "CARGO HOLD", 6, 3, _panel_shader)
 	_cargo_hold_bay.slot_clicked.connect(_on_bay_slot_clicked)
+	_cargo_hold_bay.slot_split_clicked.connect(_on_bay_slot_split_clicked)
 	_ship_stage.add_floating_bay("cargo", "CARGO HOLD", _cargo_hold_bay, false, 2, 0.82, 4.60, Vector2(0.74, 0.82), Vector2(3.2, 3.0))
 
 	_apply_active_ship()
@@ -971,6 +1106,8 @@ func _apply_active_ship() -> void:
 		_ship_header_lbl.set_text(str(data["name"]))
 	if _ship_stage != null:
 		_ship_stage.load_schematic(data)
+	if _shipyard_panel != null:
+		_shipyard_panel.set_ship_schematic(data)
 	for sid: StringName in _ship_switch_btns.keys():
 		var b: PixelButton = _ship_switch_btns[sid] as PixelButton
 		if b != null:
@@ -981,34 +1118,58 @@ func _apply_active_ship() -> void:
 func _sync_cargo_from_inventory() -> void:
 	if _cargo_hold_bay == null:
 		return
-	var stacks: Array[Dictionary] = []
-	stacks.append({
-		"kind": &"weapon",
-		"item_id": &"plasma_cannon",
-		"tex": "res://assets/weapons/plasma_cannon.png",
-	})
+	var cap: int = maxi(max_stack_size, 1)
+
+	# Seed starter Plasma Cannon card once (don't duplicate if player already moved/equipped it)
+	var starter_items: Array[Dictionary] = []
+	if not _seeded_starter_cargo:
+		starter_items.append({
+			"kind": &"weapon",
+			"item_id": &"plasma_cannon",
+			"tex": "res://assets/weapons/plasma_cannon.png",
+		})
+
+	var inv_totals: Dictionary = {}
 	var has_inv_res: bool = false
 	if Inventory != null:
 		for r_key: StringName in Inventory.items.keys():
 			var amt: int = int(Inventory.items[r_key])
 			if amt > 0:
-				stacks.append({"kind": &"resource", "res_id": r_key, "qty": amt})
+				inv_totals[r_key] = amt
 				has_inv_res = true
-	if not has_inv_res:
-		stacks.append({"kind": &"resource", "res_id": &"ferrum", "qty": 18})
-		stacks.append({"kind": &"resource", "res_id": &"hydro", "qty": 42})
-		stacks.append({"kind": &"resource", "res_id": &"aurum", "qty": 9})
-	_cargo_hold_bay.sync_items(stacks)
+
+	if has_inv_res:
+		_using_sample_cargo = false
+		_seeded_starter_cargo = true
+		_cargo_hold_bay.sync_resource_totals(inv_totals, cap, starter_items, _held_item)
+	elif not _seeded_starter_cargo:
+		# First-boot sample cargo (Hydro: 34 splits into 20 + 14 to showcase max stack = 20!)
+		_seeded_starter_cargo = true
+		_using_sample_cargo = true
+		var sample_totals: Dictionary = {
+			&"ferrum": 18,
+			&"hydro": 34,
+			&"aurum": 9,
+		}
+		_cargo_hold_bay.sync_resource_totals(sample_totals, cap, starter_items, _held_item)
+	_mirror_cargo_to_shop()
 
 
 # ==============================================================================
 # TAB 2: PLANET PDA WORKSPACE
 # - Left Half (50%): Vertical Planet Window (3D iso grid + starry sky + Galaxy Map
-#                    holo planet) stacked above a Tooltip Textbox (Landscape placeholder
-#                    picture + Planet Info & Lore)
-# - Right Half (50%): Top thin horizontal Native Resources strip (live rotating 3D
-#                     resource chunks, no cards) stacked above the Shop & Utilities
-#                     window (Quests + 2x2 Guns / Ammo / Orbitals / Shipyard)
+#                    holo planet + embedded bottom "NATIVE:" floating resource chunks
+#                    window with zero item text) stacked above Tooltip (Landscape + Info)
+# - Right Half (50%):
+#     Top (~20% taller): Collapsible QUESTS window (Left scrollable quest list +
+#                        Right fixed QuestObjectiveMinimap showing objective location)
+#     Bottom: Greater "SHOP" window (vertically scrollable) housing:
+#       1. Left column: WEAPONS window -> minimizable GUNS (Tier I + locked Tier II)
+#          stacked above minimizable AMMO (horizontal cards, vertically scrollable)
+#       2. Right column: STATIONS window (matched full length of WEAPONS, Tier I cubes
+#          + Tier II locked header for future stations, vertically scrollable)
+#       3. Below them inside SHOP: SHIPYARD (4:3 horizontal aspect ratio, greyed-out
+#          active ship over starry nebula gradient + 2D blueprint grid lines)
 # ==============================================================================
 func _build_planet_workspace() -> Control:
 	var main_hb: HBoxContainer = HBoxContainer.new()
@@ -1028,9 +1189,10 @@ func _build_planet_workspace() -> Control:
 	_planet_stage.size_flags_stretch_ratio = 2.15
 	left_col.add_child(_planet_stage)
 	_planet_title_lbl = _planet_stage.get_title_label()
+	_native_res_strip = _planet_stage.get_native_strip()
 
-	# Tooltip textbox directly below the planet (landscape placeholder + planet info)
-	var tooltip_panel: CurvedPanel = CurvedPanel.new(_panel_shader, 12.0, UI_BORDER_W, COL_PURPLE, COL_PANEL, true, 10)
+	# Ship-Cargo-styled Tooltip Textbox directly below the planet (landscape placeholder + planet info)
+	var tooltip_panel: CurvedPanel = CurvedPanel.new(_panel_shader, 10.0, UI_BORDER_W, COL_PURPLE, COL_PANEL_DEEP, true, 10)
 	tooltip_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tooltip_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tooltip_panel.size_flags_stretch_ratio = 0.85
@@ -1055,7 +1217,7 @@ func _build_planet_workspace() -> Control:
 	info_vb.add_theme_constant_override("separation", 6)
 	tip_hb.add_child(info_vb)
 
-	_planet_info_title_lbl = PixelLabel.new("SECTOR 04 // PURPLE EARTH", COL_HIGHLIGHT, 2)
+	_planet_info_title_lbl = PixelLabel.new("SECTOR 04 // PURPLE EARTH", COL_TEXT_NORMAL, 2)
 	info_vb.add_child(_planet_info_title_lbl)
 
 	_planet_meta_lbl = PixelLabel.new("ZONE: GOLDILOCKS // ATMO: EXOTIC", COL_TEXT_DIM, 1)
@@ -1066,11 +1228,11 @@ func _build_planet_workspace() -> Control:
 	tip_div.color = COL_PURPLE_DIM
 	info_vb.add_child(tip_div)
 
-	_planet_lore_lbl = PixelLabel.new("", COL_TEXT_NORMAL, 2, true)
+	_planet_lore_lbl = PixelLabel.new("", COL_TEXT_NORMAL, 1, true)
 	_planet_lore_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	info_vb.add_child(_planet_lore_lbl)
 
-	# ---- RIGHT HALF (50%): TOP THIN NATIVE RESOURCES + SHOP & UTILITIES (WITH QUESTS) ----
+	# ---- RIGHT HALF (50%): TALLER QUEST WINDOW (WITH FIXED MINIMAP) + SCROLLABLE SHOP ----
 	var right_col: VBoxContainer = VBoxContainer.new()
 	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1078,46 +1240,114 @@ func _build_planet_workspace() -> Control:
 	right_col.add_theme_constant_override("separation", 10)
 	main_hb.add_child(right_col)
 
-	# Top-right: Thin horizontal Native Resources window (rotating 3D chunks, NO individual cards!)
-	_native_res_strip = NativeResourcesStrip.new(_panel_shader)
-	_native_res_strip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right_col.add_child(_native_res_strip)
+	# 1. QUESTS WINDOW (~20% bigger downwards: left scrollable quests + right fixed objective minimap)
+	var quest_body_panel: CurvedPanel = CurvedPanel.new(_panel_shader, 10.0, UI_BORDER_W, COL_PURPLE, COL_PANEL_DEEP, true, 9)
+	quest_body_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	quest_body_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
-	# Shop & Utilities area (Quests + 2x2 Guns / Ammo / Orbitals / Shipyard)
-	var quest_panel: CurvedPanel = CurvedPanel.new(_panel_shader, 10.0, UI_BORDER_W, COL_PURPLE, COL_PANEL, true, 10)
-	quest_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	quest_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	quest_panel.size_flags_stretch_ratio = 0.44
-	quest_panel.custom_minimum_size = Vector2(0.0, 118.0)
-	right_col.add_child(quest_panel)
+	var quest_split: HBoxContainer = HBoxContainer.new()
+	quest_split.add_theme_constant_override("separation", 10)
+	quest_body_panel.add_child(quest_split)
 
-	var quest_outer_vb: VBoxContainer = VBoxContainer.new()
-	quest_outer_vb.add_theme_constant_override("separation", 6)
-	quest_panel.add_child(quest_outer_vb)
-	quest_outer_vb.add_child(PixelLabel.new("QUESTS:", COL_HIGHLIGHT, 2))
+	var quest_scroll: ScrollContainer = ScrollContainer.new()
+	quest_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	quest_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	quest_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	quest_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_apply_sleek_scroll_theme(quest_scroll)
+	quest_split.add_child(quest_scroll)
 
 	_quest_list_vb = VBoxContainer.new()
+	_quest_list_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_quest_list_vb.add_theme_constant_override("separation", 6)
-	_quest_list_vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	quest_outer_vb.add_child(_quest_list_vb)
+	quest_scroll.add_child(_quest_list_vb)
 
-	var shop_grid: GridContainer = GridContainer.new()
-	shop_grid.columns = 2
-	shop_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	shop_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	shop_grid.size_flags_stretch_ratio = 1.56
-	shop_grid.add_theme_constant_override("h_separation", 8)
-	shop_grid.add_theme_constant_override("v_separation", 8)
-	right_col.add_child(shop_grid)
+	# Fixed Objective Minimap on the right side of the quest window (never scrolls!)
+	_quest_minimap = QuestObjectiveMinimap.new(_panel_shader)
+	_quest_minimap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	quest_split.add_child(_quest_minimap)
 
-	shop_grid.add_child(_build_guns_shop())
-	shop_grid.add_child(_build_ammo_shop())
-	shop_grid.add_child(_build_orbitals_shop())
-	shop_grid.add_child(_build_shipyard_window())
+	var quest_sec: CollapsiblePdaSection = CollapsiblePdaSection.new("QUESTS", quest_body_panel, _panel_shader, true)
+	quest_sec.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	quest_sec.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	quest_sec.size_flags_stretch_ratio = 0.64
+	quest_sec.custom_minimum_size = Vector2(0.0, 186.0)
+	right_col.add_child(quest_sec)
+
+	# 2. GREATER "SHOP" WINDOW BELOW QUESTS
+	#    Full-width spacious vertically scrollable window housing:
+	#      - MARKET (horizontal exchange: prices, demand & supply of Resources & Components)
+	#      - TRANSACTION (left trade terminal + right live Ship Cargo Hold slots)
+	#      - WEAPONS (minimizable GUNS + minimizable AMMO, big horizontally scrollable cards)
+	#      - STATIONS (minimizable, big horizontally scrollable folded orbital cube cards)
+	#      - SHIPYARD (edge-to-edge 4:3 horizontal hangar preview)
+	var shop_outer: CurvedPanel = CurvedPanel.new(_panel_shader, 10.0, UI_BORDER_W, COL_PURPLE, COL_PANEL_DEEP, true, 8)
+	shop_outer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shop_outer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+
+	var shop_scroll: ScrollContainer = ScrollContainer.new()
+	shop_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shop_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	shop_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	shop_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_apply_sleek_scroll_theme(shop_scroll)
+	shop_outer.add_child(shop_scroll)
+
+	var shop_vb: VBoxContainer = VBoxContainer.new()
+	shop_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shop_vb.add_theme_constant_override("separation", 12)
+	shop_scroll.add_child(shop_vb)
+
+	# A. MARKET Window (horizontal full-width exchange showing Prices, Demand & Supply)
+	shop_vb.add_child(_build_market_window())
+
+	# B. TRANSACTION Window (left trade controls + right live Ship Cargo slots)
+	shop_vb.add_child(_build_transaction_window())
+
+	# C. WEAPONS Window (minimizable GUNS + minimizable AMMO below, big horizontal cards)
+	shop_vb.add_child(_build_weapons_window())
+
+	# D. STATIONS Window (big horizontal folded-cube cards, horizontally scrollable)
+	shop_vb.add_child(_build_orbitals_shop())
+
+	# E. SHIPYARD Window (below, edge-to-edge 4:3 horizontal aspect ratio)
+	shop_vb.add_child(_build_shipyard_window())
+
+	var shop_sec: CollapsiblePdaSection = CollapsiblePdaSection.new("SHOP", shop_outer, _panel_shader, true)
+	shop_sec.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shop_sec.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	shop_sec.size_flags_stretch_ratio = 1.36
+	right_col.add_child(shop_sec)
 
 	_refresh_planet_visuals()
 	_refresh_quests()
 	return main_hb
+
+
+static func _apply_sleek_scroll_theme(sc: ScrollContainer) -> void:
+	var th: Theme = Theme.new()
+	var grab: StyleBoxFlat = StyleBoxFlat.new()
+	grab.bg_color = COL_PURPLE
+	grab.set_corner_radius_all(3)
+	var grab_hi: StyleBoxFlat = StyleBoxFlat.new()
+	grab_hi.bg_color = COL_HIGHLIGHT
+	grab_hi.set_corner_radius_all(3)
+	var track: StyleBoxFlat = StyleBoxFlat.new()
+	track.bg_color = Color(0.05, 0.04, 0.10, 0.55)
+	track.set_corner_radius_all(3)
+	var empty: StyleBoxEmpty = StyleBoxEmpty.new()
+
+	for sb_type: String in ["VScrollBar", "HScrollBar"]:
+		th.set_stylebox("grabber", sb_type, grab)
+		th.set_stylebox("grabber_highlight", sb_type, grab_hi)
+		th.set_stylebox("grabber_pressed", sb_type, grab_hi)
+		th.set_stylebox("scroll", sb_type, track)
+		th.set_stylebox("scroll_focus", sb_type, track)
+		th.set_icon("increment", sb_type, ImageTexture.new())
+		th.set_icon("decrement", sb_type, ImageTexture.new())
+		th.set_stylebox("increment_highlight", sb_type, empty)
+		th.set_stylebox("decrement_highlight", sb_type, empty)
+	sc.theme = th
 
 
 func _refresh_planet_visuals() -> void:
@@ -1140,11 +1370,11 @@ func _refresh_planet_visuals() -> void:
 	if _planet_landscape != null:
 		_planet_landscape.set_planet_biome(p_type, int(_inspected_planet.get("seed", 4123)), profile)
 
-	# Directly reuse the Galaxy Map's holo grid planet sphere (minimap.gd HOLO_PALETTES + live Inspector settings!)
+	# Reuse Galaxy Map's exact holo grid planet sphere
 	if _planet_stage != null:
 		_planet_stage.apply_galaxy_map_holo_planet(_inspected_planet, profile, minimap_ref)
 
-	# Populate top-right thin horizontal Native Resources strip with live rotating 3D chunks
+	# Populate embedded "NATIVE:" floating resource chunks window inside the planet display (zero item text!)
 	if _native_res_strip != null:
 		var res_list: Array = profile["res"]
 		var typed_res: Array[StringName] = []
@@ -1152,77 +1382,462 @@ func _refresh_planet_visuals() -> void:
 			typed_res.append(rv as StringName)
 		_native_res_strip.set_resources(typed_res)
 
+	if _quest_minimap != null:
+		_quest_minimap.set_sector_seed(int(_inspected_planet.get("seed", 4123)), sec_name)
+	_refresh_market_for_planet(profile, sec_name)
+
 
 func _refresh_quests() -> void:
 	if _quest_list_vb == null:
 		return
 	for child: Node in _quest_list_vb.get_children():
 		child.queue_free()
+	_quest_rows.clear()
 
+	var q_entries: Array[Dictionary] = []
 	if QuestManager != null and not QuestManager.active_quests.is_empty():
+		var qi: int = 0
 		for qid: StringName in QuestManager.active_quests.keys():
 			var q: QuestData = QuestManager.active_quests[qid] as QuestData
 			if q != null:
 				var ready_tag: String = " [READY]" if QuestManager.can_complete(qid) else ""
-				_quest_list_vb.add_child(DonutQuestRow.new(q.title.to_upper() + ready_tag, "ACTIVE"))
+				var ang: float = float(qi) * 1.45 + 0.55
+				q_entries.append({
+					"title": q.title.to_upper() + ready_tag,
+					"reward": "ACTIVE",
+					"obj_pos": Vector2(0.5 + cos(ang) * 0.28, 0.5 + sin(ang) * 0.28),
+					"obj_tag": "OBJ: LIVE",
+				})
+				qi += 1
 
-	_quest_list_vb.add_child(DonutQuestRow.new("MOCK QUEST 1: RECON SECTOR 4", "100C"))
-	_quest_list_vb.add_child(DonutQuestRow.new("MOCK QUEST 2: SALVAGE SICKLE WRECKAGE", "200C"))
-	_quest_list_vb.add_child(DonutQuestRow.new("MOCK QUEST 3: RECOVER DATA CORE", "350C"))
+	q_entries.append({"title": "RECON OUTER ASTEROID BELT",    "reward": "100C", "obj_pos": Vector2(0.74, 0.28), "obj_tag": "SEC 04-A"})
+	q_entries.append({"title": "SALVAGE SICKLE WRECKAGE",      "reward": "200C", "obj_pos": Vector2(0.28, 0.72), "obj_tag": "DEBRIS-7"})
+	q_entries.append({"title": "RECOVER ORBITAL DATA CORE",    "reward": "350C", "obj_pos": Vector2(0.76, 0.70), "obj_tag": "BEACON-3"})
+	q_entries.append({"title": "ESCORT SIPHON FREIGHTER",      "reward": "280C", "obj_pos": Vector2(0.32, 0.30), "obj_tag": "LANE-02"})
+	q_entries.append({"title": "SCAN GRAVITATIONAL ANOMALY",   "reward": "420C", "obj_pos": Vector2(0.64, 0.56), "obj_tag": "RIFT-09"})
+	q_entries.append({"title": "CLEAR RAIDER FORWARD OUTPOST", "reward": "550C", "obj_pos": Vector2(0.22, 0.48), "obj_tag": "OUTPOST"})
+
+	for idx: int in range(q_entries.size()):
+		var qe: Dictionary = q_entries[idx]
+		var row: DonutQuestRow = DonutQuestRow.new(
+			str(qe["title"]),
+			str(qe["reward"]),
+			qe["obj_pos"] as Vector2,
+			str(qe["obj_tag"])
+		)
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.selected.connect(func(r: DonutQuestRow) -> void: _select_quest_row(r))
+		_quest_list_vb.add_child(row)
+		_quest_rows.append(row)
+
+	if not _quest_rows.is_empty():
+		_select_quest_row(_quest_rows[0])
 
 
-func _build_guns_shop() -> CurvedPanel:
-	var panel: CurvedPanel = CurvedPanel.new(_panel_shader, 10.0, UI_BORDER_W, COL_PURPLE, COL_PANEL, true, 8)
-	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+func _select_quest_row(target: DonutQuestRow) -> void:
+	for r: DonutQuestRow in _quest_rows:
+		r.set_selected(r == target)
+	if _quest_minimap != null and target != null:
+		_quest_minimap.set_objective(target.objective_pos, target.objective_tag)
+
+
+func _mirror_cargo_to_shop() -> void:
+	if _shop_cargo_bay == null or _cargo_hold_bay == null:
+		return
+	var count: int = mini(_shop_cargo_bay.get_slot_count(), _cargo_hold_bay.get_slot_count())
+	for i: int in range(count):
+		_shop_cargo_bay.set_slot_item(i, _cargo_hold_bay.get_slot_item(i))
+	if _tx_terminal != null:
+		_tx_terminal.refresh_hold_count(_get_owned_trade_qty(_tx_terminal.get_item_id(), _tx_terminal.get_item_kind()))
+
+
+func _get_owned_trade_qty(item_id: StringName, item_kind: StringName) -> int:
+	if item_id == &"":
+		return 0
+	if item_kind == &"component":
+		return int(_component_inventory.get(item_id, 0))
+	if Inventory != null and not _using_sample_cargo:
+		return Inventory.get_amount(item_id)
+	# Sum live slots in _cargo_hold_bay when running in sample cargo mode
+	var tot: int = 0
+	if _cargo_hold_bay != null:
+		for i: int in range(_cargo_hold_bay.get_slot_count()):
+			var d: Dictionary = _cargo_hold_bay.get_slot_item(i)
+			if not d.is_empty() and str(d.get("kind", "resource")) == "resource":
+				if (d.get("res_id", &"") as StringName) == item_id:
+					tot += int(d.get("qty", 0))
+	return tot
+
+
+func _build_market_window() -> Control:
+	var body_panel: CurvedPanel = CurvedPanel.new(_panel_shader, 10.0, UI_BORDER_W, COL_PURPLE, COL_PANEL_DEEP, true, 10)
+	body_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 	var vb: VBoxContainer = VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 6)
-	panel.add_child(vb)
-	vb.add_child(PixelLabel.new("GUNS", COL_TEXT_NORMAL, 2))
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 8)
+	body_panel.add_child(vb)
 
-	var grid: GridContainer = GridContainer.new()
-	grid.columns = 2
-	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation", 6)
-	grid.add_theme_constant_override("v_separation", 6)
-	vb.add_child(grid)
+	# Market Top Bar: [RESOURCES] [COMPONENTS] tabs + Sector Exchange Status
+	var bar: HBoxContainer = HBoxContainer.new()
+	bar.add_theme_constant_override("separation", 8)
+	vb.add_child(bar)
+
+	_market_mode_btn_res = PixelButton.new("RESOURCES", _panel_shader, COL_PURPLE, COL_HIGHLIGHT, 1)
+	_market_mode_btn_res.pressed.connect(func() -> void: _set_market_mode(&"resources"))
+	bar.add_child(_market_mode_btn_res)
+
+	_market_mode_btn_comp = PixelButton.new("COMPONENTS", _panel_shader, COL_PURPLE, COL_HIGHLIGHT, 1)
+	_market_mode_btn_comp.pressed.connect(func() -> void: _set_market_mode(&"components"))
+	bar.add_child(_market_mode_btn_comp)
+
+	var sp: Control = Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.add_child(sp)
+
+	_market_header_lbl = PixelLabel.new("SECTOR 04 EXCHANGE", COL_TEXT_DIM, 1)
+	bar.add_child(_market_header_lbl)
+
+	# Horizontally scrollable shelf of big Market Cards (Prices, Demand & Supply)
+	var hscroll: HorizontalWheelScroll = HorizontalWheelScroll.new()
+	hscroll.custom_minimum_size = Vector2(0.0, 152.0)
+	hscroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_apply_sleek_scroll_theme(hscroll)
+	vb.add_child(hscroll)
+
+	_market_strip = HBoxContainer.new()
+	_market_strip.add_theme_constant_override("separation", 10)
+	hscroll.add_child(_market_strip)
+
+	var sec: CollapsiblePdaSection = CollapsiblePdaSection.new("MARKET // EXCHANGE", body_panel, _panel_shader, true)
+	sec.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return sec
+
+
+func _set_market_mode(mode: StringName) -> void:
+	_market_mode = mode
+	if _market_mode_btn_res != null:
+		_market_mode_btn_res.set_active(_market_mode == &"resources")
+	if _market_mode_btn_comp != null:
+		_market_mode_btn_comp.set_active(_market_mode == &"components")
+	_rebuild_market_cards()
+
+
+func _refresh_market_for_planet(profile: Dictionary, sec_name: String) -> void:
+	_market_quotes.clear()
+	var p_seed: int = int(_inspected_planet.get("seed", 4123))
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = p_seed * 89 + 19
+
+	var native_set: Dictionary = {}
+	var res_arr: Array = profile.get("res", [])
+	for rv: Variant in res_arr:
+		native_set[rv as StringName] = true
+
+	if _market_header_lbl != null:
+		_market_header_lbl.set_text("%s // EXCHANGE" % sec_name)
+
+	for r: Dictionary in MARKET_RESOURCES:
+		var rid: StringName = r["id"] as StringName
+		var base_p: int = int(r["base_price"])
+		var is_native: bool = native_set.has(rid)
+		var supply: int = rng.randi_range(6, 8) if is_native else rng.randi_range(1, 3)
+		var demand: int = rng.randi_range(1, 3) if is_native else rng.randi_range(5, 8)
+		var mult: float = 1.0 + float(demand - supply) * 0.085
+		var buy_p: int = maxi(int(roundf(float(base_p) * mult)), 6)
+		var sell_p: int = maxi(int(roundf(float(buy_p) * 0.85)), 4)
+		_market_quotes[rid] = {
+			"id": rid,
+			"kind": &"resource",
+			"sym": str(r["sym"]),
+			"name": str(r["name"]),
+			"accent": r["accent"] as Color,
+			"icon": -1,
+			"buy_price": buy_p,
+			"sell_price": sell_p,
+			"demand": demand,
+			"supply": supply,
+			"native": is_native,
+		}
+
+	for c: Dictionary in MARKET_COMPONENTS:
+		var cid: StringName = c["id"] as StringName
+		var base_p: int = int(c["base_price"])
+		var supply: int = rng.randi_range(2, 7)
+		var demand: int = rng.randi_range(2, 8)
+		var mult: float = 1.0 + float(demand - supply) * 0.075
+		var buy_p: int = maxi(int(roundf(float(base_p) * mult)), 40)
+		var sell_p: int = maxi(int(roundf(float(buy_p) * 0.86)), 30)
+		_market_quotes[cid] = {
+			"id": cid,
+			"kind": &"component",
+			"sym": str(c["sym"]),
+			"name": str(c["name"]),
+			"accent": c["accent"] as Color,
+			"icon": int(c["icon"]),
+			"buy_price": buy_p,
+			"sell_price": sell_p,
+			"demand": demand,
+			"supply": supply,
+			"native": false,
+		}
+
+	_set_market_mode(_market_mode)
+	if _tx_terminal != null:
+		var cur_id: StringName = _tx_terminal.get_item_id()
+		if _market_quotes.has(cur_id):
+			var q: Dictionary = _market_quotes[cur_id] as Dictionary
+			_tx_terminal.set_quote(q, _get_owned_trade_qty(cur_id, q["kind"] as StringName))
+		elif _market_quotes.has(&"ferrum"):
+			var qf: Dictionary = _market_quotes[&"ferrum"] as Dictionary
+			_tx_terminal.set_quote(qf, _get_owned_trade_qty(&"ferrum", &"resource"))
+
+
+func _rebuild_market_cards() -> void:
+	if _market_strip == null:
+		return
+	for child: Node in _market_strip.get_children():
+		child.queue_free()
+	_market_cards.clear()
+
+	var catalog: Array[Dictionary] = MARKET_RESOURCES if _market_mode == &"resources" else MARKET_COMPONENTS
+	var selected_id: StringName = _tx_terminal.get_item_id() if _tx_terminal != null else &""
+
+	for idx: int in range(catalog.size()):
+		var cid: StringName = catalog[idx]["id"] as StringName
+		if not _market_quotes.has(cid):
+			continue
+		var q: Dictionary = _market_quotes[cid] as Dictionary
+		var card: MarketItemCard = MarketItemCard.new(q, _panel_shader, float(idx) * 9.3 + 2.1)
+		card.set_selected(cid == selected_id)
+		card.pressed.connect(func() -> void: _select_market_item(cid, true))
+		_market_strip.add_child(card)
+		_market_cards[cid] = card
+
+
+func _select_market_item(item_id: StringName, prefer_buy: bool) -> void:
+	if not _market_quotes.has(item_id):
+		return
+	var q: Dictionary = _market_quotes[item_id] as Dictionary
+	for k: Variant in _market_cards.keys():
+		var mc: MarketItemCard = _market_cards[k] as MarketItemCard
+		if mc != null:
+			mc.set_selected((k as StringName) == item_id)
+	if _tx_terminal != null:
+		_tx_terminal.set_trade_mode(&"buy" if prefer_buy else &"sell")
+		_tx_terminal.set_quote(q, _get_owned_trade_qty(item_id, q["kind"] as StringName))
+
+
+func _build_transaction_window() -> Control:
+	var body_panel: CurvedPanel = CurvedPanel.new(_panel_shader, 10.0, UI_BORDER_W, COL_PURPLE, COL_PANEL_DEEP, true, 10)
+	body_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var split: HBoxContainer = HBoxContainer.new()
+	split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	split.add_theme_constant_override("separation", 12)
+	body_panel.add_child(split)
+
+	# Left Side: Interactive Buy/Sell Transaction Terminal
+	_tx_terminal = ShopTransactionTerminal.new(_panel_shader)
+	_tx_terminal.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tx_terminal.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_tx_terminal.trade_confirmed.connect(_on_transaction_confirmed)
+	split.add_child(_tx_terminal)
+
+	# Right Side: Live Ship Cargo Slots (6 slots in 3x2 grid, mirrored 1:1 with Ship & Cargo!)
+	var cargo_wrap: CenterContainer = CenterContainer.new()
+	cargo_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	split.add_child(cargo_wrap)
+
+	_shop_cargo_bay = HudSlotBay.new(&"shop_cargo", "SHIP CARGO", 6, 3, _panel_shader, 70.0, 1.24)
+	_shop_cargo_bay.slot_clicked.connect(_on_shop_cargo_slot_clicked)
+	cargo_wrap.add_child(_shop_cargo_bay)
+	_mirror_cargo_to_shop()
+
+	var sec: CollapsiblePdaSection = CollapsiblePdaSection.new("TRANSACTION", body_panel, _panel_shader, true)
+	sec.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return sec
+
+
+func _on_shop_cargo_slot_clicked(_bay_id: StringName, slot_idx: int) -> void:
+	if _shop_cargo_bay == null:
+		return
+	var item: Dictionary = _shop_cargo_bay.get_slot_item(slot_idx)
+	if item.is_empty():
+		log_message("EMPTY CARGO SLOT // SELECT MARKET ITEM TO BUY", COL_TEXT_DIM)
+		return
+	var kind_str: String = str(item.get("kind", "resource"))
+	if kind_str == "resource":
+		var rid: StringName = item.get("res_id", &"") as StringName
+		if _market_quotes.has(rid):
+			if _market_mode != &"resources":
+				_set_market_mode(&"resources")
+			_select_market_item(rid, false)
+			log_message("SELECTED %s FOR SALE" % str(rid).to_upper(), COL_HIGHLIGHT)
+	elif kind_str == "component":
+		var cid: StringName = item.get("item_id", &"") as StringName
+		if _market_quotes.has(cid):
+			if _market_mode != &"components":
+				_set_market_mode(&"components")
+			_select_market_item(cid, false)
+			log_message("SELECTED %s FOR SALE" % str(cid).to_upper(), COL_HIGHLIGHT)
+	else:
+		log_message("WEAPON MODULE IN CARGO // EQUIP FROM SHIP TAB", COL_TEXT_DIM)
+
+
+func _on_transaction_confirmed(item_id: StringName, item_kind: StringName, mode: StringName, qty: int) -> void:
+	if qty <= 0 or not _market_quotes.has(item_id):
+		return
+	var q: Dictionary = _market_quotes[item_id] as Dictionary
+	var item_name: String = str(q["name"])
+	var cap: int = maxi(max_stack_size, 1)
+
+	if mode == &"buy":
+		var total_cost: int = int(q["buy_price"]) * qty
+		if credits < total_cost:
+			log_message("LOW CREDITS: NEED %dC FOR %s" % [total_cost, item_name], COL_TEXT_DIM)
+			return
+		credits -= total_cost
+		if item_kind == &"resource":
+			if Inventory != null and not _using_sample_cargo:
+				Inventory.add_resource(item_id, qty)
+			elif _cargo_hold_bay != null:
+				var cur_tot: int = _get_owned_trade_qty(item_id, &"resource")
+				var upd_totals: Dictionary = _collect_bay_resource_totals()
+				upd_totals[item_id] = cur_tot + qty
+				_cargo_hold_bay.sync_resource_totals(upd_totals, cap, [], _held_item)
+				_mirror_cargo_to_shop()
+		else:
+			_component_inventory[item_id] = int(_component_inventory.get(item_id, 0)) + qty
+		_refresh_status_bar()
+		log_message("BOUGHT %s x%d (-%dC)" % [item_name, qty, total_cost], COL_HIGHLIGHT)
+	else:
+		var owned: int = _get_owned_trade_qty(item_id, item_kind)
+		var sell_qty: int = mini(qty, owned)
+		if sell_qty <= 0:
+			log_message("NO %s IN HOLD TO SELL" % item_name, COL_TEXT_DIM)
+			return
+		var total_gain: int = int(q["sell_price"]) * sell_qty
+		credits += total_gain
+		if item_kind == &"resource":
+			if Inventory != null and not _using_sample_cargo:
+				Inventory.remove_resource(item_id, sell_qty)
+			elif _cargo_hold_bay != null:
+				var upd_totals: Dictionary = _collect_bay_resource_totals()
+				upd_totals[item_id] = maxi(owned - sell_qty, 0)
+				_cargo_hold_bay.sync_resource_totals(upd_totals, cap, [], _held_item)
+				_mirror_cargo_to_shop()
+		else:
+			_component_inventory[item_id] = maxi(owned - sell_qty, 0)
+		_refresh_status_bar()
+		log_message("SOLD %s x%d (+%dC)" % [item_name, sell_qty, total_gain], COL_HIGHLIGHT)
+
+	if _tx_terminal != null:
+		_tx_terminal.refresh_hold_count(_get_owned_trade_qty(item_id, item_kind))
+
+
+func _collect_bay_resource_totals() -> Dictionary:
+	var totals: Dictionary = {}
+	if _cargo_hold_bay == null:
+		return totals
+	for i: int in range(_cargo_hold_bay.get_slot_count()):
+		var d: Dictionary = _cargo_hold_bay.get_slot_item(i)
+		if not d.is_empty() and str(d.get("kind", "resource")) == "resource":
+			var rid: StringName = d.get("res_id", &"") as StringName
+			totals[rid] = int(totals.get(rid, 0)) + int(d.get("qty", 0))
+	return totals
+
+
+func _build_weapons_window() -> Control:
+	var weapons_body: CurvedPanel = CurvedPanel.new(_panel_shader, 10.0, UI_BORDER_W, COL_PURPLE, COL_PANEL_DEEP, true, 10)
+	weapons_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var vb: VBoxContainer = VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 10)
+	weapons_body.add_child(vb)
+
+	# Minimizable GUNS window on top (horizontally scrollable big cards)
+	vb.add_child(_build_guns_shop())
+
+	# Minimizable AMMO window directly below GUNS (horizontally scrollable big cards)
+	vb.add_child(_build_ammo_shop())
+
+	var sec: CollapsiblePdaSection = CollapsiblePdaSection.new("WEAPONS", weapons_body, _panel_shader, true)
+	sec.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return sec
+
+
+func _build_guns_shop() -> Control:
+	var body_panel: CurvedPanel = CurvedPanel.new(_panel_shader, 10.0, UI_BORDER_W, COL_PURPLE_DIM, Color("#0a0817e8"), true, 8)
+	body_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var hscroll: HorizontalWheelScroll = HorizontalWheelScroll.new()
+	hscroll.custom_minimum_size = Vector2(0.0, 130.0)
+	hscroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_apply_sleek_scroll_theme(hscroll)
+	body_panel.add_child(hscroll)
+
+	var strip: HBoxContainer = HBoxContainer.new()
+	strip.add_theme_constant_override("separation", 10)
+	hscroll.add_child(strip)
 
 	_gun_shop_slots.clear()
-	var shop_gun_ids: Array[StringName] = [&"plasma_cannon", &"railgun", &"photon_pulse", &"mag_nuke"]
 	var equipped_id: StringName = _weapon_bay.get_weapon_id() if _weapon_bay != null else &"plasma_cannon"
+	var tier2_unlocked: bool = civilization_tier >= 2
 
-	for wid: StringName in shop_gun_ids:
-		var meta: Dictionary = WEAPON_CARD_META.get(wid, WEAPON_CARD_META[&"plasma_cannon"])
-		var wcost: int = int(meta.get("cost", 400))
-		var slot: WeaponShopSlot = WeaponShopSlot.new(wid, meta, _panel_shader)
-		slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		slot.set_owned(_owned_weapons.has(wid))
-		slot.set_equipped(wid == equipped_id)
-		slot.pressed.connect(func() -> void:
-			if not _owned_weapons.has(wid):
-				if credits < wcost:
-					log_message("LOW CREDITS: %s (%dC)" % [str(meta["name"]), wcost], COL_TEXT_DIM)
-					return
-				credits -= wcost
-				_owned_weapons[wid] = true
-				slot.set_owned(true)
-				_refresh_status_bar()
-				log_message("PURCHASED %s (-%dC)" % [str(meta["name"]), wcost], COL_HIGHLIGHT)
-			var mount: Node = _get_weapon_mount()
-			if mount != null and mount.has_method(&"equip_weapon_by_id"):
-				mount.equip_weapon_by_id(wid)
-			if _weapon_bay != null:
-				_weapon_bay.set_weapon(wid, projectile_counts)
-			_refresh_gun_shop_equipped(wid)
-			log_message("EQUIPPED: %s" % str(meta["name"]), COL_HIGHLIGHT)
-		)
-		grid.add_child(slot)
-		_gun_shop_slots[wid] = slot
+	strip.add_child(ShopTierBadge.new("TIER I", false, _panel_shader))
 
-	return panel
+	for entry: Dictionary in GUN_SHOP_CATALOG:
+		var tier: int = int(entry["tier"])
+		if tier == 1:
+			_append_gun_shop_card(strip, entry, false, equipped_id)
+
+	strip.add_child(ShopTierBadge.new("TIER II", not tier2_unlocked, _panel_shader))
+
+	for entry: Dictionary in GUN_SHOP_CATALOG:
+		var tier: int = int(entry["tier"])
+		if tier == 2:
+			_append_gun_shop_card(strip, entry, not tier2_unlocked, equipped_id)
+
+	var sec: CollapsiblePdaSection = CollapsiblePdaSection.new("GUNS", body_panel, _panel_shader, true)
+	sec.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return sec
+
+
+func _append_gun_shop_card(strip: HBoxContainer, entry: Dictionary, is_locked: bool, equipped_id: StringName) -> void:
+	var wid: StringName = entry["id"] as StringName
+	var meta: Dictionary = WEAPON_CARD_META.get(wid, WEAPON_CARD_META[&"plasma_cannon"])
+	var display_name: String = str(entry.get("display", meta.get("short", "GUN")))
+	var wcost: int = int(entry.get("cost", meta.get("cost", 400)))
+	var tier: int = int(entry.get("tier", 1))
+
+	var slot: WeaponShopSlot = WeaponShopSlot.new(wid, display_name, wcost, tier, is_locked, meta, _panel_shader)
+	slot.set_owned(_owned_weapons.has(wid))
+	slot.set_equipped((not is_locked) and (wid == equipped_id))
+	slot.pressed.connect(func() -> void:
+		if is_locked:
+			log_message("LOCKED: %s (CIV TIER II REQ)" % display_name, COL_TEXT_DIM)
+			return
+		if not _owned_weapons.has(wid):
+			if credits < wcost:
+				log_message("LOW CREDITS: %s (%dC)" % [display_name, wcost], COL_TEXT_DIM)
+				return
+			credits -= wcost
+			_owned_weapons[wid] = true
+			slot.set_owned(true)
+			_refresh_status_bar()
+			log_message("PURCHASED %s (-%dC)" % [display_name, wcost], COL_HIGHLIGHT)
+		var mount: Node = _get_weapon_mount()
+		if mount != null and mount.has_method(&"equip_weapon_by_id"):
+			mount.equip_weapon_by_id(wid)
+		if _weapon_bay != null:
+			_weapon_bay.set_weapon(wid, projectile_counts)
+		_refresh_gun_shop_equipped(wid)
+		log_message("EQUIPPED: %s" % display_name, COL_HIGHLIGHT)
+	)
+	strip.add_child(slot)
+	_gun_shop_slots[wid] = slot
 
 
 func _refresh_gun_shop_equipped(active_wid: StringName) -> void:
@@ -1232,23 +1847,19 @@ func _refresh_gun_shop_equipped(active_wid: StringName) -> void:
 			slot.set_equipped(wid == active_wid)
 
 
-func _build_ammo_shop() -> CurvedPanel:
-	var panel: CurvedPanel = CurvedPanel.new(_panel_shader, 10.0, UI_BORDER_W, COL_PURPLE, COL_PANEL, true, 8)
-	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+func _build_ammo_shop() -> Control:
+	var body_panel: CurvedPanel = CurvedPanel.new(_panel_shader, 10.0, UI_BORDER_W, COL_PURPLE_DIM, Color("#0a0817e8"), true, 8)
+	body_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
-	var vb: VBoxContainer = VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 6)
-	panel.add_child(vb)
-	vb.add_child(PixelLabel.new("AMMO", COL_TEXT_NORMAL, 2))
+	var hscroll: HorizontalWheelScroll = HorizontalWheelScroll.new()
+	hscroll.custom_minimum_size = Vector2(0.0, 120.0)
+	hscroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_apply_sleek_scroll_theme(hscroll)
+	body_panel.add_child(hscroll)
 
-	var grid: GridContainer = GridContainer.new()
-	grid.columns = 2
-	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation", 6)
-	grid.add_theme_constant_override("v_separation", 6)
-	vb.add_child(grid)
+	var strip: HBoxContainer = HBoxContainer.new()
+	strip.add_theme_constant_override("separation", 10)
+	hscroll.add_child(strip)
 
 	_ammo_buttons.clear()
 	for a: Dictionary in AMMO_SHOP_ITEMS:
@@ -1260,8 +1871,6 @@ func _build_ammo_shop() -> CurvedPanel:
 		var acc_col: Color = a["accent"] as Color
 
 		var slot: AmmoShopSlot = AmmoShopSlot.new(aid, aname, pack_sz, max_stock, cost, acc_col, _panel_shader)
-		slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		slot.pressed.connect(func() -> void:
 			var cur_amt: int = int(projectile_counts.get(aid, 0))
 			if cur_amt >= max_stock:
@@ -1284,11 +1893,13 @@ func _build_ammo_shop() -> CurvedPanel:
 				_weapon_bay.sync_ammo(projectile_counts)
 			log_message("+%d %s (-%dC)" % [pack_sz, aname, cost], COL_HIGHLIGHT)
 		)
-		grid.add_child(slot)
+		strip.add_child(slot)
 		_ammo_buttons[aid] = slot
 
 	_refresh_ammo_shop_labels()
-	return panel
+	var sec: CollapsiblePdaSection = CollapsiblePdaSection.new("AMMO", body_panel, _panel_shader, true)
+	sec.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return sec
 
 
 func _refresh_ammo_shop_labels() -> void:
@@ -1300,58 +1911,56 @@ func _refresh_ammo_shop_labels() -> void:
 		slot.set_stock(cnt)
 
 
-func _build_orbitals_shop() -> CurvedPanel:
-	var panel: CurvedPanel = CurvedPanel.new(_panel_shader, 10.0, UI_BORDER_W, COL_PURPLE, COL_PANEL, true, 8)
-	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+func _build_orbitals_shop() -> Control:
+	var body_panel: CurvedPanel = CurvedPanel.new(_panel_shader, 10.0, UI_BORDER_W, COL_PURPLE, COL_PANEL_DEEP, true, 10)
+	body_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
-	var vb: VBoxContainer = VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 6)
-	panel.add_child(vb)
-	vb.add_child(PixelLabel.new("ORBITALS", COL_TEXT_NORMAL, 2))
+	var hscroll: HorizontalWheelScroll = HorizontalWheelScroll.new()
+	hscroll.custom_minimum_size = Vector2(0.0, 130.0)
+	hscroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_apply_sleek_scroll_theme(hscroll)
+	body_panel.add_child(hscroll)
 
-	var grid: GridContainer = GridContainer.new()
-	grid.columns = 2
-	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation", 6)
-	grid.add_theme_constant_override("v_separation", 6)
-	vb.add_child(grid)
+	var strip: HBoxContainer = HBoxContainer.new()
+	strip.add_theme_constant_override("separation", 10)
+	hscroll.add_child(strip)
+
+	var tier2_unlocked: bool = civilization_tier >= 2
+	strip.add_child(ShopTierBadge.new("TIER I", false, _panel_shader))
 
 	for c: Dictionary in ORBITAL_SHOP_ITEMS:
 		var cname: String = str(c["name"])
 		var ccost: int = int(c["cost"])
 		var slot: OrbitalShopSlot = OrbitalShopSlot.new(c, _panel_shader)
-		slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		slot.pressed.connect(func() -> void:
 			if credits < ccost:
 				log_message("LOW CREDITS: %s" % cname, COL_TEXT_DIM)
 				return
 			credits -= ccost
 			_refresh_status_bar()
-			log_message("ORBITAL DEPLOY QUEUED: %s (-%dC)" % [cname, ccost], COL_HIGHLIGHT)
+			log_message("STATION DEPLOY QUEUED: %s (-%dC)" % [cname, ccost], COL_HIGHLIGHT)
 		)
-		grid.add_child(slot)
+		strip.add_child(slot)
 
-	return panel
+	strip.add_child(ShopTierBadge.new("TIER II", not tier2_unlocked, _panel_shader))
+
+	var sec: CollapsiblePdaSection = CollapsiblePdaSection.new("STATIONS", body_panel, _panel_shader, true)
+	sec.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return sec
 
 
-func _build_shipyard_window() -> CurvedPanel:
-	var panel: CurvedPanel = CurvedPanel.new(_panel_shader, 10.0, UI_BORDER_W, COL_PURPLE_DIM, COL_PANEL, true, 8)
-	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+func _build_shipyard_window() -> Control:
+	# Stretches edge-to-edge across the full SHIPYARD window width while maintaining a 4:3 horizontal aspect ratio
+	_shipyard_panel = ShipyardPreviewPanel.new(_panel_shader, civilization_tier < 2)
+	_shipyard_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var key: StringName = StringName(active_ship_id)
+	if not SHIP_SCHEMATICS.has(key):
+		key = &"v13"
+	_shipyard_panel.set_ship_schematic(SHIP_SCHEMATICS[key])
 
-	var vb: VBoxContainer = VBoxContainer.new()
-	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 6)
-	panel.add_child(vb)
-
-	vb.add_child(PixelLabel.new("SHIPYARD", COL_TEXT_NORMAL, 2, false, true))
-	var status_txt: String = "[ LOCKED ]\nCIV TIER II REQ" if civilization_tier < 2 else "[ ONLINE ]\nSELECT HULL"
-	vb.add_child(PixelLabel.new(status_txt, COL_TEXT_DIM if civilization_tier < 2 else COL_TEXT_NORMAL, 2, false, true))
-
-	return panel
+	var sec: CollapsiblePdaSection = CollapsiblePdaSection.new("SHIPYARD", _shipyard_panel, _panel_shader, true)
+	sec.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return sec
 
 
 func _sync_inspected_planet_from_world() -> void:
@@ -1459,6 +2068,20 @@ static func draw_sleek_px_text(canvas: CanvasItem, pos: Vector2, text: String, c
 			if (bits & 1) != 0:
 				canvas.draw_rect(Rect2(cx + s * 3.0, cy + float(r) * s, s, s), col, true)
 		cx += step
+
+
+static func draw_pixel_lock(canvas: CanvasItem, center: Vector2, col: Color, u: float = 2.0) -> void:
+	# Crisp 7x8 pixel-art padlock icon centered at `center` (shackle + body + keyhole)
+	var ox: float = floorf(center.x - 3.5 * u)
+	var oy: float = floorf(center.y - 4.0 * u)
+	# Shackle arch
+	canvas.draw_rect(Rect2(ox + 2.0 * u, oy, 3.0 * u, u), col, true)
+	canvas.draw_rect(Rect2(ox + u, oy + u, u, 2.0 * u), col, true)
+	canvas.draw_rect(Rect2(ox + 5.0 * u, oy + u, u, 2.0 * u), col, true)
+	# Solid lock body
+	canvas.draw_rect(Rect2(ox, oy + 3.0 * u, 7.0 * u, 5.0 * u), col, true)
+	# Recessed dark keyhole
+	canvas.draw_rect(Rect2(ox + 3.0 * u, oy + 4.5 * u, u, 2.0 * u), COL_PANEL_DEEP, true)
 
 
 # ==============================================================================
@@ -1938,12 +2561,14 @@ class FloatingElasticBay extends VBoxContainer:
 
 	func set_visual_scale(sc: float) -> void:
 		scale = Vector2(sc, sc)
-		# Keep screen border thickness crisp at unified 2.0 px even when box is scaled 2.0x!
+		# Keep screen border thickness crisp at unified 2.0 px at any scale
 		var local_bw: float = maxf(GamePDA.UI_BORDER_W / maxf(sc, 0.5), 1.0)
 		if _header != null:
 			_header.set_local_border_width(local_bw)
 		if _content != null and _content.has_method(&"set_local_border_width"):
 			_content.call(&"set_local_border_width", local_bw)
+		if _content != null and _content.has_method(&"set_parent_visual_scale"):
+			_content.call(&"set_parent_visual_scale", sc)
 
 	func get_visual_size() -> Vector2:
 		return Vector2(size.x * scale.x, size.y * scale.y)
@@ -2112,7 +2737,7 @@ class HoloShipStage extends Control:
 			bay.force_release_drag()
 
 	func _get_ship_rect() -> Rect2:
-		# 0.5x scale of the centered 2.5D holo ship (~205x205 at 1920x1080)
+		# 0.60x scale of the centered 2.5D holo ship (~246x246 at 1920x1080)
 		var avail_w: float = maxf(size.x - 530.0, 180.0)
 		var avail_h: float = maxf(size.y - 34.0, 200.0)
 		var base_sz: float = clampf(floorf(minf(avail_w, avail_h * 0.90)), 190.0, 410.0)
@@ -2126,12 +2751,12 @@ class HoloShipStage extends Control:
 		var ship_rect: Rect2 = _get_ship_rect()
 		var sw: float = ship_rect.size.x
 		var margin: float = 14.0
-		var gap_from_hull: float = clampf(sw * 0.24, 26.0, 54.0)
+		var gap_from_hull: float = clampf(sw * 0.24, 26.0, 60.0)
 
-		# 2.0x visual scale at 1920x1080; gracefully clamps only if resized into a smaller window
+		# 1.44x visual scale (+20% over v21's 1.2x); gracefully clamps only on smaller windows
 		var fit_w: float = (size.x - sw - 84.0) / 520.0
 		var fit_h: float = (size.y - 48.0) / 404.0
-		var next_scale: float = clampf(minf(GamePDA.FLOATING_BOX_SCALE, minf(fit_w, fit_h)), 1.0, GamePDA.FLOATING_BOX_SCALE)
+		var next_scale: float = clampf(minf(GamePDA.FLOATING_BOX_SCALE, minf(fit_w, fit_h)), 0.65, GamePDA.FLOATING_BOX_SCALE)
 		if not is_equal_approx(next_scale, _box_scale):
 			_box_scale = next_scale
 			box_scale_changed.emit(_box_scale)
@@ -2264,6 +2889,7 @@ class HoloShipStage extends Control:
 # ==============================================================================
 class HudSlotBay extends Control:
 	signal slot_clicked(bay_id: StringName, slot_idx: int)
+	signal slot_split_clicked(bay_id: StringName, slot_idx: int)
 	signal bay_hover_changed(hovered: bool)
 
 	var bay_id: StringName = &"cargo"
@@ -2282,7 +2908,18 @@ class HudSlotBay extends Control:
 	const HEADER_H: float = 24.0
 	const SLOT_GAP: float = 6.0
 
-	func _init(p_id: StringName, p_title: String, p_count: int, p_cols: int, panel_shader: Shader) -> void:
+	func get_slot_count() -> int:
+		return _slot_data.size()
+
+	func _init(
+		p_id: StringName,
+		p_title: String,
+		p_count: int,
+		p_cols: int,
+		panel_shader: Shader,
+		p_slot_px: float = GamePDA.BAY_SLOT_SIZE_PX,
+		p_parent_scale: float = GamePDA.FLOATING_BOX_SCALE
+	) -> void:
 		bay_id = p_id
 		_title = p_title
 		_slot_count = p_count
@@ -2290,7 +2927,7 @@ class HudSlotBay extends Control:
 		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
 		var rows: int = int(ceilf(float(_slot_count) / float(_columns)))
-		var slot_sz: float = GamePDA.BAY_SLOT_SIZE_PX
+		var slot_sz: float = p_slot_px
 		var w: float = PAD_X * 2.0 + float(_columns) * slot_sz + float(_columns - 1) * SLOT_GAP
 		var h: float = HEADER_H + float(rows) * slot_sz + float(rows - 1) * SLOT_GAP + PAD_BOT
 		custom_minimum_size = Vector2(w, h)
@@ -2318,12 +2955,13 @@ class HudSlotBay extends Control:
 		for i: int in range(_slot_count):
 			var c: int = i % _columns
 			var r: int = i / _columns
-			var slot: CargoModuleSlot = CargoModuleSlot.new(i, panel_shader)
+			var slot: CargoModuleSlot = CargoModuleSlot.new(i, panel_shader, slot_sz, p_parent_scale)
 			slot.position = Vector2(
 				PAD_X + float(c) * (slot_sz + SLOT_GAP),
 				HEADER_H + float(r) * (slot_sz + SLOT_GAP)
 			)
 			slot.slot_clicked.connect(func(idx: int) -> void: slot_clicked.emit(bay_id, idx))
+			slot.slot_split_clicked.connect(func(idx: int) -> void: slot_split_clicked.emit(bay_id, idx))
 			slot.mouse_entered.connect(func() -> void: _refresh_bay_hover(true))
 			slot.mouse_exited.connect(func() -> void: _refresh_bay_hover(false))
 			add_child(slot)
@@ -2338,6 +2976,10 @@ class HudSlotBay extends Control:
 			_mat.set_shader_parameter(&"border_width", maxf(bw, 1.0))
 		for sn: CargoModuleSlot in _slot_nodes:
 			sn.set_local_border_width(bw)
+
+	func set_parent_visual_scale(sc: float) -> void:
+		for sn: CargoModuleSlot in _slot_nodes:
+			sn.set_parent_visual_scale(sc)
 
 	func _refresh_bay_hover(entering: bool) -> void:
 		var next_hover: bool = entering or get_global_rect().has_point(get_global_mouse_position())
@@ -2373,23 +3015,93 @@ class HudSlotBay extends Control:
 			return "res:" + str(d.get("res_id", &""))
 		return str(d.get("kind", "module")) + ":" + str(d.get("item_id", &""))
 
-	func sync_items(stacks: Array[Dictionary]) -> void:
-		var placed: Dictionary = {}
-		for i: int in range(_slot_data.size()):
-			if not _slot_data[i].is_empty():
-				placed[_entry_key(_slot_data[i])] = i
+	func sync_resource_totals(res_totals: Dictionary, max_stack: int, non_res_items: Array[Dictionary], held_item: Dictionary = {}) -> void:
+		var cap: int = maxi(max_stack, 1)
 
-		for st: Dictionary in stacks:
-			var key: String = _entry_key(st)
-			if placed.has(key):
-				var idx: int = int(placed[key])
-				set_slot_item(idx, st)
-			else:
-				for i: int in range(_slot_data.size()):
-					if _slot_data[i].is_empty():
-						set_slot_item(i, st)
-						placed[key] = i
+		# 1. Place any newly seeded non-resource items (weapons/modules) if not already present
+		var existing_non_res: Dictionary = {}
+		for i: int in range(_slot_data.size()):
+			if not _slot_data[i].is_empty() and str(_slot_data[i].get("kind", "resource")) != "resource":
+				existing_non_res[_entry_key(_slot_data[i])] = i
+		for nr: Dictionary in non_res_items:
+			var k: String = _entry_key(nr)
+			if not existing_non_res.has(k):
+				place_in_first_empty(nr)
+				existing_non_res[k] = 0
+
+		# 2. Account for any resource currently held on cursor so syncing never duplicates it
+		var held_res_id: StringName = &""
+		var held_qty: int = 0
+		if not held_item.is_empty() and str(held_item.get("kind", "resource")) == "resource":
+			held_res_id = held_item.get("res_id", &"") as StringName
+			held_qty = int(held_item.get("qty", 0))
+
+		# 3. Collect all resource IDs present in either res_totals or existing bay slots
+		var all_res_ids: Dictionary = {}
+		for rk: Variant in res_totals.keys():
+			all_res_ids[rk as StringName] = true
+		for i: int in range(_slot_data.size()):
+			if not _slot_data[i].is_empty() and str(_slot_data[i].get("kind", "resource")) == "resource":
+				all_res_ids[_slot_data[i].get("res_id", &"") as StringName] = true
+
+		# 4. Reconcile each resource total into stacks of at most max_stack (20), preserving player slot positions
+		for rid_v: Variant in all_res_ids.keys():
+			var rid: StringName = rid_v as StringName
+			var target_total: int = int(res_totals.get(rid, 0))
+			if rid == held_res_id:
+				target_total = maxi(target_total - held_qty, 0)
+
+			var slot_indices: Array[int] = []
+			var cur_total: int = 0
+			for i: int in range(_slot_data.size()):
+				if not _slot_data[i].is_empty() and str(_slot_data[i].get("kind", "resource")) == "resource":
+					if (_slot_data[i].get("res_id", &"") as StringName) == rid:
+						# Clamp any over-cap slot down to max_stack immediately
+						var q: int = mini(int(_slot_data[i].get("qty", 0)), cap)
+						if q != int(_slot_data[i].get("qty", 0)):
+							var clamped: Dictionary = _slot_data[i].duplicate()
+							clamped["qty"] = q
+							set_slot_item(i, clamped)
+						slot_indices.append(i)
+						cur_total += q
+
+			if cur_total > target_total:
+				var excess: int = cur_total - target_total
+				for j: int in range(slot_indices.size() - 1, -1, -1):
+					if excess <= 0:
 						break
+					var sidx: int = slot_indices[j]
+					var sq: int = int(_slot_data[sidx].get("qty", 0))
+					var cut: int = mini(sq, excess)
+					var next_q: int = sq - cut
+					excess -= cut
+					if next_q <= 0:
+						set_slot_item(sidx, {})
+					else:
+						var upd: Dictionary = _slot_data[sidx].duplicate()
+						upd["qty"] = next_q
+						set_slot_item(sidx, upd)
+			elif cur_total < target_total:
+				var need: int = target_total - cur_total
+				# First top up existing partial stacks up to cap (20)
+				for sidx: int in slot_indices:
+					if need <= 0:
+						break
+					var sq: int = int(_slot_data[sidx].get("qty", 0))
+					if sq < cap:
+						var add_amt: int = mini(need, cap - sq)
+						var upd: Dictionary = _slot_data[sidx].duplicate()
+						upd["qty"] = sq + add_amt
+						set_slot_item(sidx, upd)
+						need -= add_amt
+				# Spill remaining chunks of up to cap (20) into open empty slots
+				while need > 0:
+					var chunk: int = mini(need, cap)
+					var ok: bool = place_in_first_empty({"kind": &"resource", "res_id": rid, "qty": chunk})
+					if not ok:
+						break
+					need -= chunk
+
 		queue_redraw()
 
 	func _draw() -> void:
@@ -2694,7 +3406,7 @@ class ResourceCard extends Control:
 			_bg_mat = ShaderMaterial.new()
 			_bg_mat.shader = panel_shader
 			_bg_mat.set_shader_parameter(&"panel_size", size)
-			_bg_mat.set_shader_parameter(&"corner_radius", 7.0 * card_scale)
+			_bg_mat.set_shader_parameter(&"corner_radius", 6.5)
 			_bg_mat.set_shader_parameter(&"border_width", GamePDA.UI_BORDER_W)
 			_bg_mat.set_shader_parameter(&"enable_dot_grid", 0.0)
 			_bg_mat.set_shader_parameter(&"fill_color", CARD_BG_IDLE)
@@ -2705,29 +3417,40 @@ class ResourceCard extends Control:
 			_bg.color = CARD_BG_IDLE
 		add_child(_bg)
 
-		var vis_rad: float = size.x * 0.23
-		var render_rad: float = vis_rad * 2.0
-		var half: float = render_rad + 4.0
 		_chunk_poly = Polygon2D.new()
 		_chunk_poly.antialiased = false
 		_chunk_poly.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 		_chunk_poly.color = Color.WHITE
 		_chunk_poly.position = size * 0.5
 		_chunk_poly.scale = Vector2(0.5, 0.5)
-		_chunk_poly.polygon = PackedVector2Array([
-			Vector2(-half, -half), Vector2(half, -half),
-			Vector2(half, half), Vector2(-half, half),
-		])
+		# Drawn after _bg and before ResourceCard._draw() so symbol & stack count stay crisp on top
+		_chunk_poly.show_behind_parent = true
 		if _shared_chunk_shader != null:
 			_chunk_mat = ShaderMaterial.new()
 			_chunk_mat.shader = _shared_chunk_shader
-			_chunk_mat.set_shader_parameter(&"chunk_radius", render_rad)
 			_chunk_mat.set_shader_parameter(&"art_pixel_world", 1.0)
 			_chunk_mat.set_shader_parameter(&"spin_speed", 0.40)
 			_chunk_mat.set_shader_parameter(&"sheen_speed", 0.90)
 			_chunk_mat.set_shader_parameter(&"is_targeted", false)
 			_chunk_poly.material = _chunk_mat
 		add_child(_chunk_poly)
+		set_parent_visual_scale(GamePDA.FLOATING_BOX_SCALE)
+
+	func set_parent_visual_scale(parent_sc: float) -> void:
+		if _chunk_poly == null:
+			return
+		# Maintain exact on-screen 3D chunk size (RESOURCE_CHUNK_SCREEN_RAD = 25.3 px) independent of bay scale!
+		var vis_rad: float = minf(GamePDA.RESOURCE_CHUNK_SCREEN_RAD / maxf(parent_sc, 0.5), size.x * 0.48)
+		var render_rad: float = vis_rad * 2.0
+		# Quad stays cleanly inside the 2 px curved border while giving zero clipping to all 7 rotating shapes
+		var half: float = minf(render_rad * 0.92 + 4.0, size.x - 4.0)
+		_chunk_poly.position = size * 0.5
+		_chunk_poly.polygon = PackedVector2Array([
+			Vector2(-half, -half), Vector2(half, -half),
+			Vector2(half, half), Vector2(-half, half),
+		])
+		if _chunk_mat != null:
+			_chunk_mat.set_shader_parameter(&"chunk_radius", render_rad)
 
 	func set_local_border_width(bw: float) -> void:
 		if _bg_mat != null:
@@ -2751,23 +3474,19 @@ class ResourceCard extends Control:
 	func _draw() -> void:
 		var meta: Dictionary = GamePDA.RESOURCE_CARD_META.get(_res_id, GamePDA.RESOURCE_CARD_META[&"ferrum"])
 		var sym: String = str(meta["sym"])
-		var qty_str: String = str(_qty)
-		var txt_col: Color = COL_HIGHLIGHT if _highlighted else COL_TEXT_NORMAL
+		var qty_str: String = "x%d" % _qty
+		var sym_col: Color = COL_HIGHLIGHT if _highlighted else COL_TEXT_NORMAL
+		var num_col: Color = COL_TEXT_NORMAL if _highlighted else COL_TEXT_DIM
 
-		var pad_x: float = floorf(size.x * 0.11)
-		var pad_y: float = floorf(size.y * 0.09)
-		var sh: float = 7.0
+		# Symmetric padding cleanly clear of the 2 px border and concentric 6.5 px curved corners
+		var pad: float = maxf(floorf(size.x * 0.128), 7.0)
 
-		# Top-Left: Proper-case chemical symbol (Si, Fe, O, Nd, H, Ne, Au)
-		GamePDA.draw_sleek_px_text(self, Vector2(pad_x, pad_y), sym, txt_col, 1, 1)
+		# Top-Left: Proper-case chemical symbol in GLYPHS_SLEEK_4X7 (#a89ec2 -> #dedbe6 on hover)
+		GamePDA.draw_sleek_px_text(self, Vector2(pad, pad), sym, sym_col, 1, 1)
 
-		# Bottom-Right: Stack count only (atomic number removed)
-		if qty_str.length() >= 3:
-			var qw3: float = GamePDA.measure_px_text(qty_str, 1, 1)
-			GamePDA.draw_px_text_tight(self, Vector2(size.x - pad_x - qw3, size.y - pad_y - 5.0), qty_str, txt_col, 1, 1)
-		else:
-			var qw: float = GamePDA.measure_sleek_px_text(qty_str, 1, 1)
-			GamePDA.draw_sleek_px_text(self, Vector2(size.x - pad_x - qw, size.y - pad_y - sh), qty_str, txt_col, 1, 1)
+		# Bottom-Right: Greyed-out stack count in compact GLYPHS_3X5 (#70668a -> #a89ec2 on hover)
+		var qw: float = GamePDA.measure_px_text(qty_str, 1)
+		GamePDA.draw_px_text(self, Vector2(size.x - pad - qw, size.y - pad - 5.0), qty_str, num_col, 1)
 
 
 # ==============================================================================
@@ -2803,7 +3522,7 @@ class ModuleCard extends Control:
 			_bg_mat = ShaderMaterial.new()
 			_bg_mat.shader = panel_shader
 			_bg_mat.set_shader_parameter(&"panel_size", size)
-			_bg_mat.set_shader_parameter(&"corner_radius", 7.0 * card_scale)
+			_bg_mat.set_shader_parameter(&"corner_radius", 6.5)
 			_bg_mat.set_shader_parameter(&"border_width", GamePDA.UI_BORDER_W)
 			_bg_mat.set_shader_parameter(&"enable_dot_grid", 0.0)
 			_bg_mat.set_shader_parameter(&"fill_color", CARD_BG_IDLE)
@@ -3029,6 +3748,7 @@ class WeaponHudInletBox extends Control:
 # ==============================================================================
 class CargoModuleSlot extends Control:
 	signal slot_clicked(slot_idx: int)
+	signal slot_split_clicked(slot_idx: int)
 
 	var slot_idx: int = 0
 	var _cargo: Dictionary = {}
@@ -3038,9 +3758,14 @@ class CargoModuleSlot extends Control:
 	var _res_card: ResourceCard = null
 	var _mod_card: ModuleCard = null
 
-	func _init(p_idx: int, panel_shader: Shader) -> void:
+	func _init(
+		p_idx: int,
+		panel_shader: Shader,
+		p_slot_px: float = GamePDA.BAY_SLOT_SIZE_PX,
+		p_parent_scale: float = GamePDA.FLOATING_BOX_SCALE
+	) -> void:
 		slot_idx = p_idx
-		custom_minimum_size = Vector2(GamePDA.BAY_SLOT_SIZE_PX, GamePDA.BAY_SLOT_SIZE_PX)
+		custom_minimum_size = Vector2(p_slot_px, p_slot_px)
 		size = custom_minimum_size
 		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -3063,12 +3788,14 @@ class CargoModuleSlot extends Control:
 			_bg.material = _mat
 		add_child(_bg)
 
-		_res_card = ResourceCard.new(panel_shader, GamePDA.CARD_VISUAL_SCALE)
+		var card_sc: float = (p_slot_px - 3.0) / 48.0
+		_res_card = ResourceCard.new(panel_shader, card_sc)
+		_res_card.set_parent_visual_scale(p_parent_scale)
 		_res_card.position = ((size - _res_card.size) * 0.5).floor()
 		_res_card.visible = false
 		add_child(_res_card)
 
-		_mod_card = ModuleCard.new(panel_shader, GamePDA.CARD_VISUAL_SCALE)
+		_mod_card = ModuleCard.new(panel_shader, card_sc)
 		_mod_card.position = ((size - _mod_card.size) * 0.5).floor()
 		_mod_card.visible = false
 		add_child(_mod_card)
@@ -3083,6 +3810,10 @@ class CargoModuleSlot extends Control:
 			_res_card.set_local_border_width(bw)
 		if _mod_card != null:
 			_mod_card.set_local_border_width(bw)
+
+	func set_parent_visual_scale(sc: float) -> void:
+		if _res_card != null:
+			_res_card.set_parent_visual_scale(sc)
 
 	func set_cargo(data: Dictionary) -> void:
 		_cargo = data.duplicate()
@@ -3117,13 +3848,17 @@ class CargoModuleSlot extends Control:
 	func _gui_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton:
 			var mb: InputEventMouseButton = event as InputEventMouseButton
-			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
-				slot_clicked.emit(slot_idx)
-				accept_event()
+			if mb.pressed:
+				if mb.button_index == MOUSE_BUTTON_LEFT:
+					slot_clicked.emit(slot_idx)
+					accept_event()
+				elif mb.button_index == MOUSE_BUTTON_RIGHT:
+					slot_split_clicked.emit(slot_idx)
+					accept_event()
 
 	func _draw() -> void:
 		if _cargo.is_empty():
-			GamePDA.draw_px_text(self, Vector2(6.0, 6.0), "%02d" % (slot_idx + 1), COL_TEXT_MUTED, 1)
+			GamePDA.draw_px_text(self, Vector2(8.0, 8.0), "%02d" % (slot_idx + 1), COL_TEXT_MUTED, 1)
 
 
 # ==============================================================================
@@ -3176,6 +3911,7 @@ class CargoCursorFollower extends Control:
 		var local_bw: float = maxf(GamePDA.UI_BORDER_W / maxf(sc, 0.5), 1.0)
 		if _res_card != null:
 			_res_card.set_local_border_width(local_bw)
+			_res_card.set_parent_visual_scale(sc)
 		if _mod_card != null:
 			_mod_card.set_local_border_width(local_bw)
 
@@ -3233,44 +3969,344 @@ class ResourceChunkPreview extends Control:
 
 
 # ==============================================================================
-# CUSTOM CONTROL 7: QUEST ROW (3x3 PIXEL DONUT POINTER + PIXEL TEXT + DOTS)
+# CUSTOM CONTROL 7: SELECTABLE QUEST ROW (3x3 PIXEL DONUT POINTER + DOTS)
 # ==============================================================================
 class DonutQuestRow extends Control:
+	signal selected(row: DonutQuestRow)
+
 	var quest_text: String
 	var reward_text: String
+	var objective_pos: Vector2 = Vector2(0.7, 0.3)
+	var objective_tag: String = "SEC 04"
+	var _hovered: bool = false
+	var _selected: bool = false
 
-	func _init(q_txt: String, r_txt: String) -> void:
+	func _init(q_txt: String, r_txt: String, obj_p: Vector2 = Vector2(0.7, 0.3), obj_t: String = "SEC 04") -> void:
 		quest_text = q_txt
 		reward_text = r_txt
-		custom_minimum_size = Vector2(0, 18)
-		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		objective_pos = obj_p
+		objective_tag = obj_t
+		custom_minimum_size = Vector2(0.0, 22.0)
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		mouse_entered.connect(func() -> void: _hovered = true; queue_redraw())
+		mouse_exited.connect(func() -> void: _hovered = false; queue_redraw())
+
+	func set_selected(sel: bool) -> void:
+		_selected = sel
+		queue_redraw()
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton:
+			var mb: InputEventMouseButton = event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+				selected.emit(self)
+				accept_event()
 
 	func _draw() -> void:
+		var hi: bool = _hovered or _selected
+		if hi:
+			draw_rect(Rect2(0.0, 1.0, size.x, size.y - 2.0), Color(0.14, 0.11, 0.24, 0.52 if _selected else 0.30), true)
+
 		var cy: float = floorf(size.y * 0.5)
-		var px: float = 2.0
+		var px: float = 4.0
 		var py: float = floorf(cy - 3.0)
 		var u: float = 2.0
-		draw_rect(Rect2(px, py, u * 3.0, u), COL_PURPLE_MUTED, true)
-		draw_rect(Rect2(px, py + u * 2.0, u * 3.0, u), COL_PURPLE_MUTED, true)
-		draw_rect(Rect2(px, py + u, u, u), COL_PURPLE_MUTED, true)
-		draw_rect(Rect2(px + u * 2.0, py + u, u, u), COL_PURPLE_MUTED, true)
+		var p_col: Color = COL_HIGHLIGHT if hi else COL_PURPLE_MUTED
+		draw_rect(Rect2(px, py, u * 3.0, u), p_col, true)
+		draw_rect(Rect2(px, py + u * 2.0, u * 3.0, u), p_col, true)
+		draw_rect(Rect2(px, py + u, u, u), p_col, true)
+		draw_rect(Rect2(px + u * 2.0, py + u, u, u), p_col, true)
 
 		var text_x: float = 16.0
-		var text_y: float = floorf(cy - 5.0)
-		GamePDA.draw_px_text(self, Vector2(text_x, text_y), quest_text, COL_TEXT_NORMAL, 2)
+		var text_y: float = floorf(cy - 2.5)
+		var t_col: Color = COL_HIGHLIGHT if hi else COL_TEXT_NORMAL
+		var r_col: Color = COL_HIGHLIGHT if hi else COL_TEXT_DIM
 
-		var q_w: float = GamePDA.measure_px_text(quest_text, 2)
-		var r_w: float = GamePDA.measure_px_text(reward_text, 2)
-		var reward_x: float = floorf(size.x - r_w - 4.0)
+		var r_w: float = GamePDA.measure_px_text(reward_text, 1)
+		var reward_x: float = floorf(size.x - r_w - 6.0)
+		var max_q_w: float = maxf(reward_x - text_x - 14.0, 40.0)
+		var disp_q: String = quest_text
+		while disp_q.length() > 6 and GamePDA.measure_px_text(disp_q, 1) > max_q_w:
+			disp_q = disp_q.substr(0, disp_q.length() - 1)
+		GamePDA.draw_px_text(self, Vector2(text_x, text_y), disp_q, t_col, 1)
 
-		var x: float = text_x + q_w + 8.0
-		var dot_end: float = reward_x - 8.0
+		var q_w: float = GamePDA.measure_px_text(disp_q, 1)
+		var x: float = text_x + q_w + 6.0
+		var dot_end: float = reward_x - 6.0
 		while x < dot_end:
-			draw_rect(Rect2(x, cy + 1.0, 2.0, 2.0), COL_PURPLE_DIM, true)
-			x += 6.0
+			draw_rect(Rect2(x, cy, 1.0, 1.0), COL_PURPLE_DIM, true)
+			x += 5.0
 
-		GamePDA.draw_px_text(self, Vector2(reward_x, text_y), reward_text, COL_HIGHLIGHT, 2)
+		GamePDA.draw_px_text(self, Vector2(reward_x, text_y), reward_text, r_col, 1)
+
+
+# ==============================================================================
+# COLLAPSIBLE SHIP-CARGO-STYLE SECTION HEADER + BODY (UNIFIED 2 PX CURVED STYLE)
+# ==============================================================================
+class CollapsiblePdaSection extends VBoxContainer:
+	var _title: String = ""
+	var _header: SectionTabHeader = null
+	var _body: Control = null
+
+	func _init(p_title: String, p_body: Control, panel_shader: Shader, start_open: bool = true) -> void:
+		_title = p_title
+		_body = p_body
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		add_theme_constant_override("separation", 4)
+
+		_header = SectionTabHeader.new(_title + (" [-]" if start_open else " [+]"), panel_shader)
+		_header.toggled.connect(_on_toggle)
+		add_child(_header)
+
+		if _body != null:
+			_body.visible = start_open
+			add_child(_body)
+
+	func _on_toggle() -> void:
+		if _body == null:
+			return
+		_body.visible = not _body.visible
+		_header.set_text(_title + (" [-]" if _body.visible else " [+]"))
+
+
+class SectionTabHeader extends Control:
+	signal toggled()
+
+	var _text: String = ""
+	var _hovered: bool = false
+	var _bg: ColorRect = null
+	var _mat: ShaderMaterial = null
+
+	func _init(txt: String, shader: Shader) -> void:
+		_text = txt
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		custom_minimum_size = Vector2(120.0, 24.0)
+
+		_bg = ColorRect.new()
+		_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_bg.show_behind_parent = true
+		if shader != null:
+			_mat = ShaderMaterial.new()
+			_mat.shader = shader
+			_mat.set_shader_parameter(&"corner_radius", 7.0)
+			_mat.set_shader_parameter(&"border_width", GamePDA.UI_BORDER_W)
+			_mat.set_shader_parameter(&"enable_dot_grid", 0.0)
+			_mat.set_shader_parameter(&"fill_color", Color("#0f0c1ef0"))
+			_mat.set_shader_parameter(&"border_color", COL_PURPLE)
+			_mat.set_shader_parameter(&"inner_glint_color", COL_PURPLE_GLINT)
+			_bg.material = _mat
+		add_child(_bg)
+
+		mouse_entered.connect(func() -> void: _hovered = true; _refresh_visual())
+		mouse_exited.connect(func() -> void: _hovered = false; _refresh_visual())
+		resized.connect(_sync_bg)
+		set_text(txt)
+
+	func set_text(txt: String) -> void:
+		_text = txt
+		call_deferred(&"_sync_bg")
+		queue_redraw()
+
+	func _sync_bg() -> void:
+		if _bg == null:
+			return
+		_bg.position = Vector2.ZERO
+		_bg.size = size
+		if _mat != null:
+			_mat.set_shader_parameter(&"panel_size", size)
+
+	func _refresh_visual() -> void:
+		if _mat != null:
+			_mat.set_shader_parameter(&"border_color", COL_HIGHLIGHT if _hovered else COL_PURPLE)
+			_mat.set_shader_parameter(&"fill_color", Color("#1d1638f5") if _hovered else Color("#0f0c1ef0"))
+		queue_redraw()
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton:
+			var mb: InputEventMouseButton = event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+				toggled.emit()
+				accept_event()
+
+	func _draw() -> void:
+		var tcol: Color = COL_HIGHLIGHT if _hovered else COL_TEXT_NORMAL
+		var py: float = floorf((size.y - 10.0) * 0.5)
+		GamePDA.draw_px_text(self, Vector2(10.0, py), _text, tcol, 2)
+
+		var dot_col: Color = COL_HIGHLIGHT if _hovered else COL_TEXT_MUTED
+		var gx: float = size.x - 16.0
+		var gy: float = floorf(size.y * 0.5) - 3.0
+		for row: int in range(2):
+			for col_i: int in range(3):
+				draw_rect(Rect2(gx + float(col_i) * 4.0, gy + float(row) * 4.0, 2.0, 2.0), dot_col, true)
+
+
+# ==============================================================================
+# HORIZONTAL WHEEL SCROLL CONTAINER (EDGE PASS-THROUGH TO OUTER SHOP SCROLL)
+# Scrolls cards smoothly left/right with the mouse wheel, and once at the far
+# left or right edge automatically passes wheel input to the outer vertical SHOP!
+# ==============================================================================
+class HorizontalWheelScroll extends ScrollContainer:
+	func _init() -> void:
+		horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton:
+			var mb: InputEventMouseButton = event as InputEventMouseButton
+			if mb.pressed and (mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+				var hbar: HScrollBar = get_h_scroll_bar()
+				if hbar != null and hbar.max_value > hbar.page:
+					var max_h: int = int(ceilf(hbar.max_value - hbar.page))
+					if mb.button_index == MOUSE_BUTTON_WHEEL_UP and scroll_horizontal > 0:
+						scroll_horizontal = maxi(scroll_horizontal - 68, 0)
+						accept_event()
+					elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and scroll_horizontal < max_h:
+						scroll_horizontal = mini(scroll_horizontal + 68, max_h)
+						accept_event()
+
+
+# ==============================================================================
+# FIXED QUEST OBJECTIVE MINIMAP (RIGHT SIDE OF QUEST WINDOW)
+# Displays sector radar rings, local celestial blips, player marker, and a
+# pulsing objective location reticle for the currently selected quest!
+# ==============================================================================
+class QuestObjectiveMinimap extends Control:
+	var _bg: ColorRect = null
+	var _mat: ShaderMaterial = null
+	var _sector_seed: int = 4123
+	var _sector_name: String = "SECTOR 04"
+	var _obj_pos: Vector2 = Vector2(0.74, 0.28)
+	var _obj_tag: String = "SEC 04-A"
+	var _player_pos: Vector2 = Vector2(0.48, 0.54)
+	var _blips: Array[Dictionary] = []
+	var _anim_t: float = 0.0
+
+	func _init(panel_shader: Shader = null) -> void:
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(148.0, 128.0)
+		clip_contents = true
+
+		_bg = ColorRect.new()
+		_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_bg.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_bg.show_behind_parent = true
+		if panel_shader != null:
+			_mat = ShaderMaterial.new()
+			_mat.shader = panel_shader
+			_mat.set_shader_parameter(&"corner_radius", 8.0)
+			_mat.set_shader_parameter(&"border_width", GamePDA.UI_BORDER_W)
+			_mat.set_shader_parameter(&"enable_dot_grid", 1.0)
+			_mat.set_shader_parameter(&"fill_color", Color("#070610f6"))
+			_mat.set_shader_parameter(&"dot_color", COL_DOT)
+			_mat.set_shader_parameter(&"border_color", COL_PURPLE_MUTED)
+			_mat.set_shader_parameter(&"inner_glint_color", COL_PURPLE_GLINT)
+			_bg.material = _mat
+		else:
+			_bg.color = Color("#070610f6")
+		add_child(_bg)
+
+		_rebuild_blips()
+		resized.connect(_sync_bg)
+		call_deferred(&"_sync_bg")
+
+	func set_sector_seed(s: int, s_name: String) -> void:
+		_sector_seed = s
+		_sector_name = s_name
+		_rebuild_blips()
+		queue_redraw()
+
+	func set_objective(norm_pos: Vector2, tag: String) -> void:
+		_obj_pos = Vector2(clampf(norm_pos.x, 0.16, 0.84), clampf(norm_pos.y, 0.20, 0.80))
+		_obj_tag = tag
+		queue_redraw()
+
+	func step_animation(t: float) -> void:
+		_anim_t = t
+		queue_redraw()
+
+	func _rebuild_blips() -> void:
+		_blips.clear()
+		var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+		rng.seed = _sector_seed * 47 + 13
+		for _i: int in range(6):
+			_blips.append({
+				"p": Vector2(rng.randf_range(0.18, 0.82), rng.randf_range(0.22, 0.78)),
+				"r": rng.randf_range(2.0, 4.0),
+			})
+
+	func _sync_bg() -> void:
+		var sq: float = clampf(size.y, 128.0, 210.0)
+		custom_minimum_size = Vector2(sq, 128.0)
+		if _bg != null:
+			_bg.position = Vector2.ZERO
+			_bg.size = size
+		if _mat != null:
+			_mat.set_shader_parameter(&"panel_size", size)
+		queue_redraw()
+
+	func _draw() -> void:
+		var w: float = size.x
+		var h: float = size.y
+		if w < 40.0 or h < 40.0:
+			return
+
+		var pad_top: float = 16.0
+		var pad_bot: float = 16.0
+		var c: Vector2 = Vector2(floorf(w * 0.5), floorf(pad_top + (h - pad_top - pad_bot) * 0.5))
+		var rad: float = maxf(minf(w - 22.0, h - pad_top - pad_bot - 14.0) * 0.5, 18.0)
+
+		# 1. Radar rings & crosshairs
+		draw_arc(c, rad, 0.0, TAU, 36, COL_PURPLE_DIM, 1.0, false)
+		draw_arc(c, rad * 0.55, 0.0, TAU, 28, Color(COL_PURPLE_DIM.r, COL_PURPLE_DIM.g, COL_PURPLE_DIM.b, 0.55), 1.0, false)
+		draw_line(Vector2(c.x - rad - 4.0, c.y), Vector2(c.x + rad + 4.0, c.y), Color(COL_PURPLE_DIM.r, COL_PURPLE_DIM.g, COL_PURPLE_DIM.b, 0.45), 1.0, false)
+		draw_line(Vector2(c.x, c.y - rad - 4.0), Vector2(c.x, c.y + rad + 4.0), Color(COL_PURPLE_DIM.r, COL_PURPLE_DIM.g, COL_PURPLE_DIM.b, 0.45), 1.0, false)
+
+		# 2. Local orbital body blips
+		for b: Dictionary in _blips:
+			var bp_n: Vector2 = b["p"] as Vector2
+			var bp: Vector2 = Vector2(10.0 + bp_n.x * (w - 20.0), pad_top + bp_n.y * (h - pad_top - pad_bot))
+			draw_circle(bp, float(b["r"]), Color(COL_PURPLE_MUTED.r, COL_PURPLE_MUTED.g, COL_PURPLE_MUTED.b, 0.42))
+
+		# 3. Dashed vector line from player ship -> objective location
+		var p_ship: Vector2 = Vector2(10.0 + _player_pos.x * (w - 20.0), pad_top + _player_pos.y * (h - pad_top - pad_bot))
+		var p_obj: Vector2 = Vector2(10.0 + _obj_pos.x * (w - 20.0), pad_top + _obj_pos.y * (h - pad_top - pad_bot))
+		for k: int in range(0, 10, 2):
+			var a: Vector2 = p_ship.lerp(p_obj, float(k) / 10.0)
+			var b: Vector2 = p_ship.lerp(p_obj, float(k + 1) / 10.0)
+			draw_line(a, b, Color(COL_TEXT_NORMAL.r, COL_TEXT_NORMAL.g, COL_TEXT_NORMAL.b, 0.42), 1.0, false)
+
+		# 4. Player ship chevron
+		draw_colored_polygon(PackedVector2Array([
+			p_ship + Vector2(0.0, -4.0),
+			p_ship + Vector2(3.5, 3.5),
+			p_ship + Vector2(-3.5, 3.5),
+		]), COL_TEXT_NORMAL)
+
+		# 5. Pulsing Objective Location Beacon (diamond reticle + expanding ping ring)
+		var pulse: float = fmod(_anim_t * 0.85, 1.0)
+		var ping_r: float = 4.0 + pulse * 13.0
+		var ping_a: float = (1.0 - pulse) * 0.72
+		draw_arc(p_obj, ping_r, 0.0, TAU, 20, Color(COL_HIGHLIGHT.r, COL_HIGHLIGHT.g, COL_HIGHLIGHT.b, ping_a), 1.0, false)
+		draw_polyline(PackedVector2Array([
+			p_obj + Vector2(0.0, -5.0),
+			p_obj + Vector2(5.0, 0.0),
+			p_obj + Vector2(0.0, 5.0),
+			p_obj + Vector2(-5.0, 0.0),
+			p_obj + Vector2(0.0, -5.0),
+		]), COL_HIGHLIGHT, 1.5, false)
+		draw_rect(Rect2(p_obj - Vector2(1.0, 1.0), Vector2(2.0, 2.0)), COL_HIGHLIGHT, true)
+
+		# 6. Top & bottom compact pixel labels
+		GamePDA.draw_px_text(self, Vector2(8.0, 6.0), "OBJ MAP", COL_TEXT_DIM, 1)
+		var tag_w: float = GamePDA.measure_px_text(_obj_tag, 1)
+		GamePDA.draw_px_text(self, Vector2(floorf((w - tag_w) * 0.5), h - 11.0), _obj_tag, COL_HIGHLIGHT, 1)
+
+
 # ==============================================================================
 # CUSTOM CONTROL 8: REUSABLE 2D STARRY NEBULA BACKDROP (ZERO NEW SHADERS)
 # - Smooth TEXTURE_FILTER_LINEAR gradient bake with sub-LSB triangular-PDF micro-dither
@@ -3516,8 +4552,9 @@ class StarryNebulaBackdrop extends Control:
 # CUSTOM CONTROL 9: VERTICAL PLANET SHOWCASE STAGE (LEFT HALF OF PLANET PDA)
 # - Reuses StarryNebulaBackdrop (smooth artifact-free faded starry sky)
 # - Reuses Galaxy Map's exact holo_grid_sphere.gdshader Sprite2D & live settings
-# - Centered 3D 2:1 isometric floor grid with rising back-edge walls (no cage
-#   around planet; walls fade smoothly upward, outward, and behind the planet)
+# - Centered 3D 2:1 isometric floor grid with rising back-edge walls
+# - Houses the embedded "NATIVE:" thin horizontal floating resource chunks window
+#   (zero text next to chunks!) along the bottom of the planet display window
 # ==============================================================================
 class PlanetShowcaseStage extends Control:
 	var _star_bg: StarryNebulaBackdrop = null
@@ -3525,6 +4562,8 @@ class PlanetShowcaseStage extends Control:
 	var _planet_mat: ShaderMaterial = null
 	var _white_tex: ImageTexture = null
 	var _title_lbl: PixelLabel = null
+	var _native_holder: VBoxContainer = null
+	var _native_strip: NativeResourcesStrip = null
 
 	var _accent_col: Color = COL_PURPLE_HI
 	var _planet_has_ring: bool = false
@@ -3534,7 +4573,6 @@ class PlanetShowcaseStage extends Control:
 	var _planet_core_radius: float = 96.0
 	var _anim_time: float = 0.0
 
-	# Symmetrical Open 3D Isometric Corner Stage (walls rise along u = U_MIN & v = V_MIN)
 	const U_MIN: int        = -5
 	const U_MAX: int        =  5
 	const V_MIN: int        = -5
@@ -3551,12 +4589,10 @@ class PlanetShowcaseStage extends Control:
 		wimg.set_pixel(0, 0, Color.WHITE)
 		_white_tex = ImageTexture.create_from_image(wimg)
 
-		# Full-bleed smooth artifact-free starry nebula backdrop
 		_star_bg = StarryNebulaBackdrop.new(panel_shader, 4123, 0.0, 12.0)
 		_star_bg.show_behind_parent = true
 		add_child(_star_bg)
 
-		# Exact Galaxy Map Holo Grid Planet Sphere Sprite2D (unobstructed center stage)
 		_planet_sprite = Sprite2D.new()
 		_planet_sprite.texture = _white_tex
 		_planet_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -3569,16 +4605,30 @@ class PlanetShowcaseStage extends Control:
 			_planet_sprite.material = _planet_mat
 		add_child(_planet_sprite)
 
-		_title_lbl = PixelLabel.new("PLANET // SECTOR 04", COL_HIGHLIGHT, 2)
+		_title_lbl = PixelLabel.new("PLANET // SECTOR 04", COL_TEXT_NORMAL, 2)
 		_title_lbl.position = Vector2(14.0, 10.0)
 		_title_lbl.z_index = 5
 		add_child(_title_lbl)
+
+		# Embedded Native Resources thin horizontal window inside the planet display (with "NATIVE:" on top, zero chunk text!)
+		_native_holder = VBoxContainer.new()
+		_native_holder.z_index = 5
+		_native_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_native_holder.add_theme_constant_override("separation", 3)
+		add_child(_native_holder)
+
+		_native_holder.add_child(PixelLabel.new("NATIVE:", COL_TEXT_NORMAL, 1))
+		_native_strip = NativeResourcesStrip.new(panel_shader)
+		_native_holder.add_child(_native_strip)
 
 		resized.connect(_sync_layout)
 		call_deferred(&"_sync_layout")
 
 	func get_title_label() -> PixelLabel:
 		return _title_lbl
+
+	func get_native_strip() -> NativeResourcesStrip:
+		return _native_strip
 
 	func apply_galaxy_map_holo_planet(planet_data: Dictionary, fallback_profile: Dictionary, minimap_node: Control) -> void:
 		var p_type: String = str(planet_data.get("type", "purple_earth"))
@@ -3688,8 +4738,9 @@ class PlanetShowcaseStage extends Control:
 	func get_iso_metrics() -> Dictionary:
 		var w: float = maxf(size.x, 320.0)
 		var h: float = maxf(size.y, 240.0)
-		var origin: Vector2 = Vector2(floorf(w * 0.50), floorf(h * 0.58))
-		var cell_px: float = clampf(minf(w * 0.056, h * 0.072), 20.0, 44.0)
+		# Shift planet stage gently upward to give clean room for the embedded "NATIVE:" bar at the bottom
+		var origin: Vector2 = Vector2(floorf(w * 0.50), floorf(h * 0.53))
+		var cell_px: float = clampf(minf(w * 0.054, h * 0.068), 18.0, 42.0)
 		return {"origin": origin, "cell": cell_px}
 
 	func iso_proj(u: float, v: float, z: float = 0.0) -> Vector2:
@@ -3709,7 +4760,7 @@ class PlanetShowcaseStage extends Control:
 		var m: Dictionary = get_iso_metrics()
 		var c: float = float(m["cell"])
 		_planet_screen_center = iso_proj(0.0, 0.0, 0.36)
-		var core_diam: float = clampf(floorf(c * 4.8), 116.0, minf(minf(size.x, size.y) * 0.50, 232.0))
+		var core_diam: float = clampf(floorf(c * 4.7), 112.0, minf(minf(size.x, size.y) * 0.48, 224.0))
 		_planet_core_radius = core_diam * 0.5
 		var raw_quad: float = core_diam * (1.72 if _planet_has_ring else 1.0)
 		var half_q: float = maxf(roundf(raw_quad * 0.5), 28.0)
@@ -3722,6 +4773,13 @@ class PlanetShowcaseStage extends Control:
 			var shader_px: float = clampf(roundf(quad_px * _holo_res_scale), 48.0, 512.0)
 			_planet_mat.set_shader_parameter(&"pixels", shader_px)
 
+		# Position the embedded "NATIVE:" thin floating resource strip cleanly along bottom-left inside the planet window
+		if _native_holder != null:
+			var nw: float = clampf(size.x * 0.44, 210.0, 276.0)
+			var nh: float = 56.0
+			_native_holder.size = Vector2(nw, nh)
+			_native_holder.position = Vector2(14.0, floorf(size.y - nh - 12.0))
+
 		queue_redraw()
 
 	func _stage_fade(pt: Vector2) -> float:
@@ -3730,7 +4788,7 @@ class PlanetShowcaseStage extends Control:
 		var t_l: float = StarryNebulaBackdrop._smoothstep(10.0, 58.0, pt.x)
 		var t_r: float = StarryNebulaBackdrop._smoothstep(10.0, 58.0, w - pt.x)
 		var t_t: float = StarryNebulaBackdrop._smoothstep(24.0, 74.0, pt.y)
-		var t_b: float = StarryNebulaBackdrop._smoothstep(12.0, 52.0, h - pt.y)
+		var t_b: float = StarryNebulaBackdrop._smoothstep(14.0, 58.0, h - pt.y)
 		return t_l * t_r * t_t * t_b
 
 	func _draw_iso_seg(
@@ -3766,7 +4824,6 @@ class PlanetShowcaseStage extends Control:
 		if size.x < 64.0 or size.y < 64.0:
 			return
 
-		# 1. Centered Open 3D Isometric Floor Grid
 		var major_col: Color = COL_PURPLE_MUTED
 		var minor_col: Color = COL_PURPLE_DIM
 		for u_i: int in range(U_MIN, U_MAX + 1):
@@ -3788,7 +4845,6 @@ class PlanetShowcaseStage extends Control:
 				Z_FLOOR, Z_FLOOR, false, 18, 1.0
 			)
 
-		# 2. Rising 3D Isometric Walls Along Both Back Edges (faded so planet stays cleanly visible!)
 		var wall_maj: Color = COL_PURPLE_MUTED.lerp(COL_TEXT_NORMAL, 0.18)
 		var wall_min: Color = COL_PURPLE
 
@@ -3834,7 +4890,6 @@ class PlanetShowcaseStage extends Control:
 		_draw_iso_seg(iso_proj(float(U_MIN), float(V_MIN), Z_FLOOR), iso_proj(float(U_MIN), float(V_MAX), Z_FLOOR), seam_col, 0.52, Z_FLOOR, Z_FLOOR, false, 18, 1.0)
 		_draw_iso_seg(iso_proj(float(U_MIN), float(V_MIN), Z_FLOOR), iso_proj(float(U_MAX), float(V_MIN), Z_FLOOR), seam_col, 0.52, Z_FLOOR, Z_FLOOR, false, 18, 1.0)
 
-		# 3. Subtle Floor Projection Rings Directly Beneath the Planet
 		var ring_outer: PackedVector2Array = PackedVector2Array()
 		var ring_inner: PackedVector2Array = PackedVector2Array()
 		var segs: int = 36
@@ -3850,8 +4905,6 @@ class PlanetShowcaseStage extends Control:
 
 # ==============================================================================
 # CUSTOM CONTROL 10: PLANET LANDSCAPE PICTURE PLACEHOLDER (INSIDE LEFT TOOLTIP)
-# Renders a biome-tinted procedural pixel-art alien horizon placeholder inside a
-# unified 2 px curved frame; call set_custom_texture() later to plug in art!
 # ==============================================================================
 class PlanetLandscapePlaceholder extends Control:
 	var _border_rect: ColorRect = null
@@ -3902,7 +4955,6 @@ class PlanetLandscapePlaceholder extends Control:
 		var core_a: Color = profile.get("core_a", Color("#2a224a")) as Color
 		var core_b: Color = profile.get("core_b", Color("#6a5898")) as Color
 		_accent_col = line_c
-		# Muted atmospheric landscape tones derived from the active planet's palette
 		_sky_top = Color("#080712").lerp(core_a, 0.28)
 		_sky_bot = Color("#121024").lerp(line_c, 0.24)
 		_ridge_far = Color("#141126").lerp(core_b, 0.26)
@@ -3928,7 +4980,6 @@ class PlanetLandscapePlaceholder extends Control:
 			draw_texture_rect(_custom_tex, Rect2(2.0, 2.0, w - 4.0, h - 4.0), false)
 			return
 
-		# 1. Stepped atmospheric pixel-art sky bands
 		var bands: int = 8
 		for b: int in range(bands):
 			var t: float = float(b) / float(bands - 1)
@@ -3936,7 +4987,6 @@ class PlanetLandscapePlaceholder extends Control:
 			var y1: float = 2.0 + floorf((h - 4.0) * (float(b + 1) / float(bands)))
 			draw_rect(Rect2(2.0, y0, w - 4.0, maxf(y1 - y0, 1.0)), _sky_top.lerp(_sky_bot, t), true)
 
-		# 2. Subtle distant stars + celestial moon/sun disc
 		var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 		rng.seed = _seed_int * 19 + 7
 		for _i: int in range(18):
@@ -3949,7 +4999,6 @@ class PlanetLandscapePlaceholder extends Control:
 		draw_circle(moon_pos, moon_r, Color(_accent_col.r, _accent_col.g, _accent_col.b, 0.30))
 		draw_arc(moon_pos, moon_r, 0.0, TAU, 24, Color(_accent_col.r, _accent_col.g, _accent_col.b, 0.55), 1.0, false)
 
-		# 3. Three layered procedural alien horizon ridges (far -> mid -> foreground)
 		var layers: Array[Dictionary] = [
 			{"base_y": 0.56, "amp": 0.14, "col": _ridge_far,  "freq": 3.4},
 			{"base_y": 0.70, "amp": 0.11, "col": _ridge_mid,  "freq": 4.8},
@@ -3970,7 +5019,6 @@ class PlanetLandscapePlaceholder extends Control:
 			poly.append(Vector2(w - 2.0, h - 2.0))
 			draw_colored_polygon(poly, ld["col"] as Color)
 
-		# 4. Subtle holo scanlines + minimal placeholder telemetry tags
 		for sy_i: int in range(4, int(h) - 4, 4):
 			draw_line(Vector2(2.0, float(sy_i)), Vector2(w - 2.0, float(sy_i)), Color(0.03, 0.02, 0.07, 0.22), 1.0, false)
 
@@ -3979,19 +5027,19 @@ class PlanetLandscapePlaceholder extends Control:
 
 
 # ==============================================================================
-# CUSTOM CONTROL 11: THIN HORIZONTAL NATIVE RESOURCES STRIP (TOP-RIGHT)
-# No individual resource cards — displays live rotating 3D resource chunks
-# (reusing resource_chunk.gdshader) side-by-side inside a thin curved window!
+# CUSTOM CONTROL 11: EMBEDDED THIN HORIZONTAL NATIVE RESOURCES STRIP
+# Sits inside PlanetShowcaseStage with "NATIVE:" written on top — ZERO text on
+# the items, just live rotating 3D resource chunks floating side-by-side!
 # ==============================================================================
 class NativeResourcesStrip extends Control:
 	var _bg_rect: ColorRect = null
 	var _bg_mat: ShaderMaterial = null
 	var _row: HBoxContainer = null
-	var _entries: Array[NativeResourceStripItem] = []
 
 	func _init(panel_shader: Shader = null) -> void:
 		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		custom_minimum_size = Vector2(360.0, 68.0)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(204.0, 44.0)
 
 		_bg_rect = ColorRect.new()
 		_bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -4000,48 +5048,33 @@ class NativeResourcesStrip extends Control:
 		if panel_shader != null:
 			_bg_mat = ShaderMaterial.new()
 			_bg_mat.shader = panel_shader
-			_bg_mat.set_shader_parameter(&"corner_radius", 10.0)
+			_bg_mat.set_shader_parameter(&"corner_radius", 8.0)
 			_bg_mat.set_shader_parameter(&"border_width", GamePDA.UI_BORDER_W)
-			_bg_mat.set_shader_parameter(&"enable_dot_grid", 1.0)
-			_bg_mat.set_shader_parameter(&"fill_color", COL_PANEL)
-			_bg_mat.set_shader_parameter(&"dot_color", COL_DOT)
-			_bg_mat.set_shader_parameter(&"border_color", COL_PURPLE_MUTED)
+			_bg_mat.set_shader_parameter(&"enable_dot_grid", 0.0)
+			_bg_mat.set_shader_parameter(&"fill_color", Color("#080712cc"))
+			_bg_mat.set_shader_parameter(&"border_color", COL_PURPLE)
 			_bg_mat.set_shader_parameter(&"inner_glint_color", COL_PURPLE_GLINT)
 			_bg_rect.material = _bg_mat
 		else:
-			_bg_rect.color = COL_PANEL
+			_bg_rect.color = Color("#080712cc")
 		add_child(_bg_rect)
 
 		var margin: MarginContainer = MarginContainer.new()
 		margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		margin.add_theme_constant_override("margin_left", 12)
-		margin.add_theme_constant_override("margin_right", 12)
-		margin.add_theme_constant_override("margin_top", 6)
-		margin.add_theme_constant_override("margin_bottom", 6)
+		margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		margin.add_theme_constant_override("margin_left", 8)
+		margin.add_theme_constant_override("margin_right", 8)
+		margin.add_theme_constant_override("margin_top", 3)
+		margin.add_theme_constant_override("margin_bottom", 3)
 		add_child(margin)
-
-		var outer_hb: HBoxContainer = HBoxContainer.new()
-		outer_hb.add_theme_constant_override("separation", 10)
-		margin.add_child(outer_hb)
-
-		var title_vb: VBoxContainer = VBoxContainer.new()
-		title_vb.alignment = BoxContainer.ALIGNMENT_CENTER
-		title_vb.add_theme_constant_override("separation", 2)
-		outer_hb.add_child(title_vb)
-		title_vb.add_child(PixelLabel.new("NATIVE", COL_TEXT_DIM, 1))
-		title_vb.add_child(PixelLabel.new("RESOURCES", COL_TEXT_NORMAL, 1))
-
-		var vdiv: ColorRect = ColorRect.new()
-		vdiv.custom_minimum_size = Vector2(1.0, 0.0)
-		vdiv.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		vdiv.color = COL_PURPLE_DIM
-		outer_hb.add_child(vdiv)
 
 		_row = HBoxContainer.new()
 		_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_row.alignment = BoxContainer.ALIGNMENT_CENTER
+		_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_row.add_theme_constant_override("separation", 6)
-		outer_hb.add_child(_row)
+		margin.add_child(_row)
 
 		resized.connect(_sync_bg)
 		call_deferred(&"_sync_bg")
@@ -4049,20 +5082,12 @@ class NativeResourcesStrip extends Control:
 	func set_resources(res_ids: Array[StringName]) -> void:
 		for child: Node in _row.get_children():
 			child.queue_free()
-		_entries.clear()
 		for i: int in range(res_ids.size()):
 			var rid: StringName = res_ids[i]
 			var item: NativeResourceStripItem = NativeResourceStripItem.new(rid, float(i) * 13.7 + 2.5)
 			item.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			item.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			_row.add_child(item)
-			_entries.append(item)
-		refresh_counts()
-
-	func refresh_counts() -> void:
-		for item: NativeResourceStripItem in _entries:
-			var owned: int = Inventory.get_amount(item.res_id) if Inventory != null else 0
-			item.set_owned(owned)
 
 	func _sync_bg() -> void:
 		if _bg_rect != null:
@@ -4076,31 +5101,22 @@ class NativeResourceStripItem extends Control:
 	static var _shared_chunk_shader: Shader = null
 
 	var res_id: StringName = &"ferrum"
-	var _sym: String = "Fe"
-	var _name_str: String = "FERRUM"
-	var _owned: int = 0
-	var _hovered: bool = false
 	var _chunk_poly: Polygon2D = null
 	var _chunk_mat: ShaderMaterial = null
+	var _base_phase: float = 0.0
 
 	func _init(p_res_id: StringName, seed_val: float) -> void:
 		res_id = p_res_id
+		_base_phase = seed_val
 		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		custom_minimum_size = Vector2(74.0, 48.0)
-
-		var meta: Dictionary = GamePDA.RESOURCE_CARD_META.get(res_id, GamePDA.RESOURCE_CARD_META[&"ferrum"])
-		_sym = str(meta["sym"])
-		_name_str = str(res_id).to_upper()
-		if Inventory != null and Inventory.RESOURCE_DATA.has(res_id):
-			var rdata: Dictionary = Inventory.RESOURCE_DATA[res_id]
-			_name_str = str(rdata.get("name", _name_str)).to_upper()
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(40.0, 36.0)
 
 		if _shared_chunk_shader == null and ResourceLoader.exists(RESOURCE_CHUNK_SHADER_PATH):
 			_shared_chunk_shader = load(RESOURCE_CHUNK_SHADER_PATH) as Shader
 
-		# Rotating 3D chunk specimen rendered at 2x pixels and scaled 0.5x for crisp quality
-		var vis_rad: float = 16.0
+		# Pure floating rotating 3D chunk specimen (NO text!), 2x supersampled -> 0.5x
+		var vis_rad: float = 15.0
 		var render_rad: float = vis_rad * 2.0
 		var half: float = render_rad + 4.0
 		_chunk_poly = Polygon2D.new()
@@ -4120,61 +5136,533 @@ class NativeResourceStripItem extends Control:
 			_chunk_mat.set_shader_parameter(&"chunk_radius", render_rad)
 			_chunk_mat.set_shader_parameter(&"art_pixel_world", 1.0)
 			_chunk_mat.set_shader_parameter(&"spin_speed", 0.45)
-			_chunk_mat.set_shader_parameter(&"sheen_speed", 0.95)
+			_chunk_mat.set_shader_parameter(&"sheen_speed", 0.90)
 			_chunk_mat.set_shader_parameter(&"is_targeted", false)
 			_chunk_poly.material = _chunk_mat
 		add_child(_chunk_poly)
 
-		mouse_entered.connect(func() -> void: _set_hover(true))
-		mouse_exited.connect(func() -> void: _set_hover(false))
 		resized.connect(_sync_poly_pos)
 		call_deferred(&"_sync_poly_pos")
 
-	func set_owned(amt: int) -> void:
-		_owned = amt
-		queue_redraw()
-
-	func _set_hover(h: bool) -> void:
-		_hovered = h
-		if _chunk_mat != null:
-			_chunk_mat.set_shader_parameter(&"spin_speed", 1.05 if _hovered else 0.45)
-		queue_redraw()
-
 	func _sync_poly_pos() -> void:
 		if _chunk_poly != null:
-			_chunk_poly.position = Vector2(22.0, floorf(size.y * 0.5))
-		queue_redraw()
-
-	func _draw() -> void:
-		var tx: float = 44.0
-		var cy: float = floorf(size.y * 0.5)
-		var sym_col: Color = COL_HIGHLIGHT if _hovered else COL_TEXT_NORMAL
-		var sub_col: Color = COL_HIGHLIGHT if _hovered else COL_TEXT_DIM
-
-		# Proper-case sleek symbol + cargo count on top row, full element name below
-		GamePDA.draw_sleek_px_text(self, Vector2(tx, cy - 11.0), _sym, sym_col, 1, 1)
-		var qty_str: String = "x%d" % _owned
-		var sym_w: float = GamePDA.measure_sleek_px_text(_sym, 1, 1)
-		GamePDA.draw_px_text(self, Vector2(tx + sym_w + 5.0, cy - 9.0), qty_str, sub_col, 1)
-
-		var avail_w: float = maxf(size.x - tx - 4.0, 24.0)
-		var nm: String = _name_str
-		while nm.length() > 3 and GamePDA.measure_px_text(nm, 1) > avail_w:
-			nm = nm.substr(0, nm.length() - 1)
-		GamePDA.draw_px_text(self, Vector2(tx, cy + 4.0), nm, COL_TEXT_DIM if not _hovered else COL_TEXT_NORMAL, 1)
+			_chunk_poly.position = Vector2(floorf(size.x * 0.5), floorf(size.y * 0.5))
 
 
 # ==============================================================================
-# CUSTOM CONTROL 12: WEAPON SHOP SLOT (MATCHES ORBITAL SHOP SLOT — PRICE, NO PROJ)
-# Single curved 2 px dot-grid HUD card with animated 8-frame weapon sprite above
-# a 1 px divider, weapon name (left), credit price (right), and accent pip!
+# PROCEDURAL PIXEL ICON HELPER FOR MARKET COMPONENTS
+# ==============================================================================
+static func draw_component_pixel_icon(canvas: CanvasItem, center: Vector2, icon_kind: int, col: Color, hi_col: Color) -> void:
+	var c: Vector2 = center.floor()
+	match icon_kind:
+		0: # SiO2 Wafer (layered crystal die)
+			canvas.draw_rect(Rect2(c.x - 11.0, c.y - 11.0, 22.0, 22.0), Color(col.r, col.g, col.b, 0.22), true)
+			canvas.draw_rect(Rect2(c.x - 11.0, c.y - 11.0, 22.0, 22.0), col, false, 2.0)
+			canvas.draw_line(Vector2(c.x - 11.0, c.y), Vector2(c.x + 11.0, c.y), col, 1.0)
+			canvas.draw_line(Vector2(c.x, c.y - 11.0), Vector2(c.x, c.y + 11.0), col, 1.0)
+			canvas.draw_rect(Rect2(c.x - 4.0, c.y - 4.0, 8.0, 8.0), hi_col, true)
+		1: # Alloy Plate (riveted hull slab)
+			canvas.draw_rect(Rect2(c.x - 12.0, c.y - 9.0, 24.0, 18.0), Color(col.r, col.g, col.b, 0.24), true)
+			canvas.draw_rect(Rect2(c.x - 12.0, c.y - 9.0, 24.0, 18.0), col, false, 2.0)
+			for rx: float in [-8.0, 6.0]:
+				for ry: float in [-5.0, 3.0]:
+					canvas.draw_rect(Rect2(c.x + rx, c.y + ry, 2.0, 2.0), hi_col, true)
+			canvas.draw_line(Vector2(c.x - 6.0, c.y), Vector2(c.x + 6.0, c.y), col, 2.0)
+		2: # Cryo Cell (pressurized canister)
+			canvas.draw_rect(Rect2(c.x - 7.0, c.y - 12.0, 14.0, 24.0), Color(col.r, col.g, col.b, 0.20), true)
+			canvas.draw_rect(Rect2(c.x - 7.0, c.y - 12.0, 14.0, 24.0), col, false, 2.0)
+			canvas.draw_rect(Rect2(c.x - 4.0, c.y - 7.0, 8.0, 14.0), Color(hi_col.r, hi_col.g, hi_col.b, 0.45), true)
+			canvas.draw_line(Vector2(c.x - 7.0, c.y), Vector2(c.x + 7.0, c.y), hi_col, 2.0)
+		3: # Flux Coil (magnetic solenoid rings)
+			canvas.draw_rect(Rect2(c.x - 5.0, c.y - 12.0, 10.0, 24.0), Color(col.r, col.g, col.b, 0.22), true)
+			for wy: float in [-9.0, -3.0, 3.0, 9.0]:
+				canvas.draw_rect(Rect2(c.x - 11.0, c.y + wy - 1.5, 22.0, 3.0), col, true)
+			canvas.draw_rect(Rect2(c.x - 2.0, c.y - 12.0, 4.0, 24.0), hi_col, true)
+		4: # Optic Lens (concentric photonic prism)
+			canvas.draw_circle(c, 11.0, Color(col.r, col.g, col.b, 0.18))
+			canvas.draw_arc(c, 11.0, 0.0, TAU, 24, col, 2.0, false)
+			canvas.draw_arc(c, 6.0, 0.0, TAU, 18, hi_col, 1.5, false)
+			canvas.draw_rect(Rect2(c.x - 2.0, c.y - 2.0, 4.0, 4.0), hi_col, true)
+		_: # Microchip (IC package with golden pins)
+			canvas.draw_rect(Rect2(c.x - 8.0, c.y - 8.0, 16.0, 16.0), Color(col.r, col.g, col.b, 0.26), true)
+			canvas.draw_rect(Rect2(c.x - 8.0, c.y - 8.0, 16.0, 16.0), col, false, 2.0)
+			for po: float in [-5.0, 0.0, 5.0]:
+				canvas.draw_rect(Rect2(c.x - 12.0, c.y + po - 1.0, 4.0, 2.0), hi_col, true)
+				canvas.draw_rect(Rect2(c.x + 8.0, c.y + po - 1.0, 4.0, 2.0), hi_col, true)
+				canvas.draw_rect(Rect2(c.x + po - 1.0, c.y - 12.0, 2.0, 4.0), hi_col, true)
+				canvas.draw_rect(Rect2(c.x + po - 1.0, c.y + 8.0, 2.0, 4.0), hi_col, true)
+			canvas.draw_rect(Rect2(c.x - 3.0, c.y - 3.0, 6.0, 6.0), hi_col, true)
+
+
+# ==============================================================================
+# BIG SPACIOUS MARKET ITEM CARD (PRICES, DEMAND & SUPPLY FOR RESOURCES/COMPONENTS)
+# ==============================================================================
+class MarketItemCard extends Control:
+	signal pressed()
+
+	static var _shared_chunk_shader: Shader = null
+
+	var _quote: Dictionary = {}
+	var _hovered: bool = false
+	var _selected: bool = false
+	var _bg: ColorRect = null
+	var _mat: ShaderMaterial = null
+	var _chunk_poly: Polygon2D = null
+	var _chunk_mat: ShaderMaterial = null
+
+	func _init(quote_data: Dictionary, panel_shader: Shader = null, seed_val: float = 3.5) -> void:
+		_quote = quote_data.duplicate()
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		mouse_filter = Control.MOUSE_FILTER_PASS
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		custom_minimum_size = Vector2(212.0, 136.0)
+
+		_bg = ColorRect.new()
+		_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_bg.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_bg.show_behind_parent = true
+		if panel_shader != null:
+			_mat = ShaderMaterial.new()
+			_mat.shader = panel_shader
+			_mat.set_shader_parameter(&"corner_radius", 10.0)
+			_mat.set_shader_parameter(&"border_width", GamePDA.UI_BORDER_W)
+			_mat.set_shader_parameter(&"enable_dot_grid", 1.0)
+			_mat.set_shader_parameter(&"fill_color", COL_PANEL_DEEP)
+			_mat.set_shader_parameter(&"dot_color", COL_DOT)
+			_mat.set_shader_parameter(&"border_color", COL_PURPLE_MUTED)
+			_mat.set_shader_parameter(&"inner_glint_color", COL_PURPLE_GLINT)
+			_bg.material = _mat
+		add_child(_bg)
+
+		if (_quote.get("kind", &"resource") as StringName) == &"resource":
+			if _shared_chunk_shader == null and ResourceLoader.exists(RESOURCE_CHUNK_SHADER_PATH):
+				_shared_chunk_shader = load(RESOURCE_CHUNK_SHADER_PATH) as Shader
+			var vis_rad: float = 16.0
+			var render_rad: float = vis_rad * 2.0
+			var half: float = render_rad + 4.0
+			_chunk_poly = Polygon2D.new()
+			_chunk_poly.antialiased = false
+			_chunk_poly.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+			_chunk_poly.color = Color.WHITE
+			_chunk_poly.position = Vector2(30.0, 32.0)
+			_chunk_poly.scale = Vector2(0.5, 0.5)
+			_chunk_poly.polygon = PackedVector2Array([
+				Vector2(-half, -half), Vector2(half, -half),
+				Vector2(half, half), Vector2(-half, half),
+			])
+			if _shared_chunk_shader != null:
+				_chunk_mat = ShaderMaterial.new()
+				_chunk_mat.shader = _shared_chunk_shader
+				var rid: StringName = _quote.get("id", &"ferrum") as StringName
+				_chunk_mat.set_shader_parameter(&"shape_type", int(GamePDA.RESOURCE_SHAPE_INDEX.get(rid, 1)))
+				_chunk_mat.set_shader_parameter(&"seed", seed_val)
+				_chunk_mat.set_shader_parameter(&"chunk_radius", render_rad)
+				_chunk_mat.set_shader_parameter(&"art_pixel_world", 1.0)
+				_chunk_mat.set_shader_parameter(&"spin_speed", 0.42)
+				_chunk_mat.set_shader_parameter(&"sheen_speed", 0.90)
+				_chunk_mat.set_shader_parameter(&"is_targeted", false)
+				_chunk_poly.material = _chunk_mat
+			add_child(_chunk_poly)
+
+		mouse_entered.connect(func() -> void: _hovered = true; _refresh_border())
+		mouse_exited.connect(func() -> void: _hovered = false; _refresh_border())
+		resized.connect(_sync_bg)
+		call_deferred(&"_sync_bg")
+
+	func set_selected(sel: bool) -> void:
+		_selected = sel
+		_refresh_border()
+
+	func _sync_bg() -> void:
+		if _bg != null:
+			_bg.position = Vector2.ZERO
+			_bg.size = size
+		if _mat != null:
+			_mat.set_shader_parameter(&"panel_size", size)
+		queue_redraw()
+
+	func _refresh_border() -> void:
+		var hi: bool = _hovered or _selected
+		if _mat != null:
+			_mat.set_shader_parameter(&"border_color", COL_HIGHLIGHT if hi else COL_PURPLE_MUTED)
+			_mat.set_shader_parameter(&"fill_color", Color("#151128f2") if _selected else COL_PANEL_DEEP)
+		queue_redraw()
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton:
+			var mb: InputEventMouseButton = event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+				pressed.emit()
+				accept_event()
+
+	func _draw() -> void:
+		var hi: bool = _hovered or _selected
+		var kind: StringName = _quote.get("kind", &"resource") as StringName
+		var sym: String = str(_quote.get("sym", "Fe"))
+		var nm: String = str(_quote.get("name", "ITEM"))
+		var buy_p: int = int(_quote.get("buy_price", 20))
+		var demand: int = clampi(int(_quote.get("demand", 4)), 1, 8)
+		var supply: int = clampi(int(_quote.get("supply", 4)), 1, 8)
+		var acc: Color = _quote.get("accent", COL_PURPLE_HI) as Color
+
+		# 1. Top-left icon (Component pixel icon if component; 3D chunk poly renders itself if resource)
+		if kind == &"component":
+			GamePDA.draw_component_pixel_icon(self, Vector2(30.0, 32.0), int(_quote.get("icon", 0)), acc, COL_HIGHLIGHT)
+
+		# 2. Top-right title, symbol & live price
+		var tx: float = 58.0
+		GamePDA.draw_sleek_px_text(self, Vector2(tx, 10.0), sym, COL_HIGHLIGHT if hi else COL_TEXT_NORMAL, 1, 1)
+		var trend_str: String = "HIGH" if demand >= 6 else ("LOW" if supply >= 6 else "AVG")
+		var tw: float = GamePDA.measure_px_text(trend_str, 1)
+		GamePDA.draw_px_text(self, Vector2(size.x - 10.0 - tw, 12.0), trend_str, COL_HIGHLIGHT if demand >= 6 else COL_TEXT_DIM, 1)
+
+		var avail_nw: float = size.x - tx - 10.0
+		var disp_nm: String = nm
+		while disp_nm.length() > 4 and GamePDA.measure_px_text(disp_nm, 1) > avail_nw:
+			disp_nm = disp_nm.substr(0, disp_nm.length() - 1)
+		GamePDA.draw_px_text(self, Vector2(tx, 24.0), disp_nm, COL_TEXT_DIM if not hi else COL_TEXT_NORMAL, 1)
+
+		var p_str: String = "%dC" % buy_p
+		GamePDA.draw_px_text(self, Vector2(tx, 37.0), p_str, COL_HIGHLIGHT if hi else COL_TEXT_NORMAL, 2)
+
+		# 3. Horizontal Hairline Divider
+		draw_rect(Rect2(10.0, 62.0, size.x - 20.0, 1.0), COL_PURPLE_DIM, true)
+
+		# 4. Demand & Supply 8-pip horizontal gauges (clean, uncluttered)
+		_draw_market_bar(74.0, "DEMAND", demand, COL_HIGHLIGHT if hi else COL_PURPLE_HI)
+		_draw_market_bar(102.0, "SUPPLY", supply, COL_HIGHLIGHT if hi else COL_PURPLE_MUTED)
+
+	func _draw_market_bar(y: float, lbl: String, level: int, fill_col: Color) -> void:
+		var lx: float = 12.0
+		GamePDA.draw_px_text(self, Vector2(lx, y + 2.0), lbl, COL_TEXT_DIM, 1)
+		var bx: float = 64.0
+		var bw: float = size.x - bx - 12.0
+		var segs: int = 8
+		var gap: float = 3.0
+		var pw: float = floorf((bw - gap * float(segs - 1)) / float(segs))
+		for i: int in range(segs):
+			var px: float = bx + float(i) * (pw + gap)
+			var is_f: bool = i < level
+			draw_rect(Rect2(px, y, pw, 9.0), fill_col if is_f else COL_PURPLE_DIM, is_f)
+			if not is_f:
+				draw_rect(Rect2(px, y, pw, 9.0), COL_PURPLE_DIM, false, 1.0)
+
+
+# ==============================================================================
+# SHOP TRANSACTION TERMINAL (LEFT SIDE OF TRANSACTION WINDOW)
+# Pairs with the live Ship Cargo Hold slots on the right side!
+# ==============================================================================
+class ShopTransactionTerminal extends Control:
+	signal trade_confirmed(item_id: StringName, item_kind: StringName, mode: StringName, qty: int)
+
+	static var _shared_chunk_shader: Shader = null
+
+	var _quote: Dictionary = {}
+	var _mode: StringName = &"buy"
+	var _qty: int = 1
+	var _owned_qty: int = 0
+
+	var _bg: ColorRect = null
+	var _mat: ShaderMaterial = null
+	var _btn_buy: PixelButton = null
+	var _btn_sell: PixelButton = null
+	var _btn_m5: PixelButton = null
+	var _btn_m1: PixelButton = null
+	var _btn_p1: PixelButton = null
+	var _btn_p5: PixelButton = null
+	var _btn_max: PixelButton = null
+	var _btn_confirm: PixelButton = null
+	var _lbl_qty: PixelLabel = null
+	var _lbl_total: PixelLabel = null
+	var _chunk_poly: Polygon2D = null
+	var _chunk_mat: ShaderMaterial = null
+
+	func _init(panel_shader: Shader = null) -> void:
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		custom_minimum_size = Vector2(260.0, 178.0)
+
+		_bg = ColorRect.new()
+		_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_bg.show_behind_parent = true
+		if panel_shader != null:
+			_mat = ShaderMaterial.new()
+			_mat.shader = panel_shader
+			_mat.set_shader_parameter(&"corner_radius", 10.0)
+			_mat.set_shader_parameter(&"border_width", GamePDA.UI_BORDER_W)
+			_mat.set_shader_parameter(&"enable_dot_grid", 1.0)
+			_mat.set_shader_parameter(&"fill_color", Color("#0a0817e8"))
+			_mat.set_shader_parameter(&"dot_color", COL_DOT)
+			_mat.set_shader_parameter(&"border_color", COL_PURPLE)
+			_mat.set_shader_parameter(&"inner_glint_color", COL_PURPLE_GLINT)
+			_bg.material = _mat
+		add_child(_bg)
+
+		if _shared_chunk_shader == null and ResourceLoader.exists(RESOURCE_CHUNK_SHADER_PATH):
+			_shared_chunk_shader = load(RESOURCE_CHUNK_SHADER_PATH) as Shader
+		var vis_rad: float = 18.0
+		var render_rad: float = vis_rad * 2.0
+		var half: float = render_rad + 4.0
+		_chunk_poly = Polygon2D.new()
+		_chunk_poly.antialiased = false
+		_chunk_poly.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		_chunk_poly.color = Color.WHITE
+		_chunk_poly.position = Vector2(36.0, 74.0)
+		_chunk_poly.scale = Vector2(0.5, 0.5)
+		_chunk_poly.visible = false
+		_chunk_poly.polygon = PackedVector2Array([
+			Vector2(-half, -half), Vector2(half, -half),
+			Vector2(half, half), Vector2(-half, half),
+		])
+		if _shared_chunk_shader != null:
+			_chunk_mat = ShaderMaterial.new()
+			_chunk_mat.shader = _shared_chunk_shader
+			_chunk_mat.set_shader_parameter(&"chunk_radius", render_rad)
+			_chunk_mat.set_shader_parameter(&"art_pixel_world", 1.0)
+			_chunk_mat.set_shader_parameter(&"spin_speed", 0.45)
+			_chunk_mat.set_shader_parameter(&"sheen_speed", 0.90)
+			_chunk_mat.set_shader_parameter(&"is_targeted", false)
+			_chunk_poly.material = _chunk_mat
+		add_child(_chunk_poly)
+
+		# Inner layout controls
+		var margin: MarginContainer = MarginContainer.new()
+		margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		margin.add_theme_constant_override("margin_left", 12)
+		margin.add_theme_constant_override("margin_right", 12)
+		margin.add_theme_constant_override("margin_top", 10)
+		margin.add_theme_constant_override("margin_bottom", 10)
+		add_child(margin)
+
+		var vb: VBoxContainer = VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 8)
+		margin.add_child(vb)
+
+		# Top row: BUY / SELL mode buttons
+		var top_hb: HBoxContainer = HBoxContainer.new()
+		top_hb.add_theme_constant_override("separation", 6)
+		vb.add_child(top_hb)
+
+		_btn_buy = PixelButton.new("BUY", panel_shader, COL_PURPLE, COL_HIGHLIGHT, 1)
+		_btn_buy.pressed.connect(func() -> void: set_trade_mode(&"buy"))
+		top_hb.add_child(_btn_buy)
+
+		_btn_sell = PixelButton.new("SELL", panel_shader, COL_PURPLE, COL_HIGHLIGHT, 1)
+		_btn_sell.pressed.connect(func() -> void: set_trade_mode(&"sell"))
+		top_hb.add_child(_btn_sell)
+
+		var top_sp: Control = Control.new()
+		top_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top_hb.add_child(top_sp)
+
+		# Middle spacer reserved for custom-drawn selected item preview & telemetry
+		var preview_sp: Control = Control.new()
+		preview_sp.custom_minimum_size = Vector2(0.0, 56.0)
+		preview_sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		preview_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vb.add_child(preview_sp)
+
+		# Quantity stepper row
+		var qty_hb: HBoxContainer = HBoxContainer.new()
+		qty_hb.add_theme_constant_override("separation", 4)
+		vb.add_child(qty_hb)
+
+		_btn_m5 = PixelButton.new("-5", panel_shader, COL_PURPLE_DIM, COL_HIGHLIGHT, 1)
+		_btn_m5.pressed.connect(func() -> void: _adjust_qty(-5))
+		qty_hb.add_child(_btn_m5)
+
+		_btn_m1 = PixelButton.new("-1", panel_shader, COL_PURPLE_DIM, COL_HIGHLIGHT, 1)
+		_btn_m1.pressed.connect(func() -> void: _adjust_qty(-1))
+		qty_hb.add_child(_btn_m1)
+
+		_lbl_qty = PixelLabel.new("QTY: 1", COL_HIGHLIGHT, 1, false, true)
+		_lbl_qty.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		qty_hb.add_child(_lbl_qty)
+
+		_btn_p1 = PixelButton.new("+1", panel_shader, COL_PURPLE_DIM, COL_HIGHLIGHT, 1)
+		_btn_p1.pressed.connect(func() -> void: _adjust_qty(1))
+		qty_hb.add_child(_btn_p1)
+
+		_btn_p5 = PixelButton.new("+5", panel_shader, COL_PURPLE_DIM, COL_HIGHLIGHT, 1)
+		_btn_p5.pressed.connect(func() -> void: _adjust_qty(5))
+		qty_hb.add_child(_btn_p5)
+
+		_btn_max = PixelButton.new("MAX", panel_shader, COL_PURPLE_DIM, COL_HIGHLIGHT, 1)
+		_btn_max.pressed.connect(_set_max_qty)
+		qty_hb.add_child(_btn_max)
+
+		# Bottom confirm bar
+		var bot_hb: HBoxContainer = HBoxContainer.new()
+		bot_hb.add_theme_constant_override("separation", 8)
+		vb.add_child(bot_hb)
+
+		_lbl_total = PixelLabel.new("TOTAL: 0C", COL_HIGHLIGHT, 2)
+		_lbl_total.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bot_hb.add_child(_lbl_total)
+
+		_btn_confirm = PixelButton.new("CONFIRM BUY", panel_shader, COL_PURPLE_MUTED, COL_HIGHLIGHT, 1)
+		_btn_confirm.pressed.connect(_on_confirm_pressed)
+		bot_hb.add_child(_btn_confirm)
+
+		set_trade_mode(&"buy")
+		resized.connect(_sync_bg)
+		call_deferred(&"_sync_bg")
+
+	func get_item_id() -> StringName:
+		return _quote.get("id", &"") as StringName
+
+	func get_item_kind() -> StringName:
+		return _quote.get("kind", &"resource") as StringName
+
+	func set_trade_mode(m: StringName) -> void:
+		_mode = m
+		if _btn_buy != null:
+			_btn_buy.set_active(_mode == &"buy")
+		if _btn_sell != null:
+			_btn_sell.set_active(_mode == &"sell")
+		if _btn_confirm != null:
+			_btn_confirm.set_text("CONFIRM BUY" if _mode == &"buy" else "CONFIRM SELL")
+		_qty = clampi(_qty, 1, maxi(_owned_qty if _mode == &"sell" else 20, 1))
+		_refresh_summary()
+
+	func set_quote(q: Dictionary, owned_amt: int) -> void:
+		_quote = q.duplicate()
+		_owned_qty = maxi(owned_amt, 0)
+		_qty = 1
+		if _chunk_poly != null:
+			var is_res: bool = (_quote.get("kind", &"resource") as StringName) == &"resource"
+			_chunk_poly.visible = is_res and (not _quote.is_empty())
+			if is_res and _chunk_mat != null:
+				var rid: StringName = _quote.get("id", &"ferrum") as StringName
+				_chunk_mat.set_shader_parameter(&"shape_type", int(GamePDA.RESOURCE_SHAPE_INDEX.get(rid, 1)))
+				_chunk_mat.set_shader_parameter(&"seed", float(rid.hash() % 97) * 0.37 + 1.5)
+		_refresh_summary()
+
+	func refresh_hold_count(owned_amt: int) -> void:
+		_owned_qty = maxi(owned_amt, 0)
+		if _mode == &"sell" and _owned_qty > 0:
+			_qty = mini(_qty, _owned_qty)
+		_refresh_summary()
+
+	func _adjust_qty(delta: int) -> void:
+		var hi_cap: int = maxi(_owned_qty, 1) if _mode == &"sell" else 20
+		_qty = clampi(_qty + delta, 1, hi_cap)
+		_refresh_summary()
+
+	func _set_max_qty() -> void:
+		_qty = maxi(_owned_qty, 1) if _mode == &"sell" else 20
+		_refresh_summary()
+
+	func _on_confirm_pressed() -> void:
+		if _quote.is_empty():
+			return
+		trade_confirmed.emit(get_item_id(), get_item_kind(), _mode, _qty)
+
+	func _refresh_summary() -> void:
+		var unit_p: int = int(_quote.get("buy_price", 0)) if _mode == &"buy" else int(_quote.get("sell_price", 0))
+		var tot: int = unit_p * _qty
+		if _lbl_qty != null:
+			_lbl_qty.set_text("QTY: %d" % _qty)
+		if _lbl_total != null:
+			var sign_s: String = "-" if _mode == &"buy" else "+"
+			_lbl_total.set_text("TOTAL: %s%dC" % [sign_s, tot])
+		queue_redraw()
+
+	func _sync_bg() -> void:
+		if _bg != null:
+			_bg.position = Vector2.ZERO
+			_bg.size = size
+		if _mat != null:
+			_mat.set_shader_parameter(&"panel_size", size)
+		queue_redraw()
+
+	func _draw() -> void:
+		if _quote.is_empty():
+			GamePDA.draw_px_text(self, Vector2(14.0, 62.0), "SELECT MARKET OR CARGO ITEM", COL_TEXT_DIM, 1)
+			return
+
+		var kind: StringName = get_item_kind()
+		var nm: String = str(_quote.get("name", "ITEM"))
+		var sym: String = str(_quote.get("sym", ""))
+		var unit_p: int = int(_quote.get("buy_price", 0)) if _mode == &"buy" else int(_quote.get("sell_price", 0))
+		var acc: Color = _quote.get("accent", COL_PURPLE_HI) as Color
+
+		var py: float = 52.0
+		if _chunk_poly != null:
+			_chunk_poly.position = Vector2(36.0, py + 24.0)
+		if kind == &"component":
+			GamePDA.draw_component_pixel_icon(self, Vector2(36.0, py + 24.0), int(_quote.get("icon", 0)), acc, COL_HIGHLIGHT)
+
+		var tx: float = 66.0
+		GamePDA.draw_px_text(self, Vector2(tx, py + 4.0), "%s (%s)" % [nm, sym.to_upper()], COL_HIGHLIGHT, 2)
+		var cat_lbl: String = "RESOURCE" if kind == &"resource" else "COMPONENT"
+		GamePDA.draw_px_text(self, Vector2(tx, py + 22.0), "%s // UNIT: %dC" % [cat_lbl, unit_p], COL_TEXT_NORMAL, 1)
+		GamePDA.draw_px_text(self, Vector2(tx, py + 34.0), "IN HOLD: %d // DEM %d/8 // SUP %d/8" % [_owned_qty, int(_quote.get("demand", 4)), int(_quote.get("supply", 4))], COL_TEXT_DIM, 1)
+
+
+# ==============================================================================
+# VERTICAL TIER SEPARATOR BADGE INSIDE HORIZONTAL GUNS & STATIONS SHELVES
+# ==============================================================================
+class ShopTierBadge extends Control:
+	var _label: String = "TIER I"
+	var _locked: bool = false
+	var _bg: ColorRect = null
+	var _mat: ShaderMaterial = null
+
+	func _init(lbl: String, is_locked: bool, panel_shader: Shader = null) -> void:
+		_label = lbl
+		_locked = is_locked
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(56.0, 116.0)
+
+		_bg = ColorRect.new()
+		_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_bg.show_behind_parent = true
+		if panel_shader != null:
+			_mat = ShaderMaterial.new()
+			_mat.shader = panel_shader
+			_mat.set_shader_parameter(&"corner_radius", 9.0)
+			_mat.set_shader_parameter(&"border_width", GamePDA.UI_BORDER_W)
+			_mat.set_shader_parameter(&"enable_dot_grid", 0.0)
+			_mat.set_shader_parameter(&"fill_color", Color("#0b0818e0"))
+			_mat.set_shader_parameter(&"border_color", COL_PURPLE_DIM if _locked else COL_PURPLE)
+			_mat.set_shader_parameter(&"inner_glint_color", COL_PURPLE_GLINT)
+			_bg.material = _mat
+		add_child(_bg)
+		resized.connect(_sync_bg)
+		call_deferred(&"_sync_bg")
+
+	func _sync_bg() -> void:
+		if _bg != null:
+			_bg.position = Vector2.ZERO
+			_bg.size = size
+		if _mat != null:
+			_mat.set_shader_parameter(&"panel_size", size)
+		queue_redraw()
+
+	func _draw() -> void:
+		var parts: PackedStringArray = _label.split(" ")
+		var t_col: Color = COL_TEXT_MUTED if _locked else COL_TEXT_NORMAL
+		var y0: float = 22.0 if _locked else 40.0
+		for i: int in range(parts.size()):
+			var p: String = parts[i]
+			var pw: float = GamePDA.measure_px_text(p, 2)
+			GamePDA.draw_px_text(self, Vector2(floorf((size.x - pw) * 0.5), y0 + float(i) * 16.0), p, t_col, 2)
+		if _locked:
+			GamePDA.draw_pixel_lock(self, Vector2(floorf(size.x * 0.5), size.y - 28.0), COL_TEXT_DIM, 2.5)
+
+
+# ==============================================================================
+# CUSTOM CONTROL 12: BIG SPACIOUS HORIZONTAL TIERED WEAPON SHOP CARD (244x116)
 # ==============================================================================
 class WeaponShopSlot extends Control:
 	signal pressed()
 
 	var _weapon_id: StringName = &"plasma_cannon"
-	var _short_name: String = "PLASMA"
+	var _display_name: String = "PLASMA PULSE"
 	var _cost: int = 350
+	var _tier: int = 1
+	var _locked: bool = false
 	var _accent: Color = COL_HIGHLIGHT
 	var _gun_tex: Texture2D = null
 	var _gun_frames: int = 1
@@ -4188,14 +5676,25 @@ class WeaponShopSlot extends Control:
 	var _bg: ColorRect = null
 	var _mat: ShaderMaterial = null
 
-	func _init(wid: StringName, meta: Dictionary, panel_shader: Shader = null) -> void:
+	func _init(
+		wid: StringName,
+		disp_name: String,
+		cost_c: int,
+		tier_num: int,
+		is_locked: bool,
+		meta: Dictionary,
+		panel_shader: Shader = null
+	) -> void:
 		_weapon_id = wid
-		_short_name = str(meta.get("short", meta.get("name", "GUN")))
-		_cost = int(meta.get("cost", 400))
+		_display_name = disp_name
+		_cost = cost_c
+		_tier = tier_num
+		_locked = is_locked
 		_accent = meta.get("accent", COL_HIGHLIGHT) as Color
 		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		custom_minimum_size = Vector2(96.0, 74.0)
+		mouse_filter = Control.MOUSE_FILTER_PASS
+		mouse_default_cursor_shape = Control.CURSOR_ARROW if _locked else Control.CURSOR_POINTING_HAND
+		custom_minimum_size = Vector2(244.0, 116.0)
 
 		var tpath: String = str(meta.get("tex", ""))
 		if ResourceLoader.exists(tpath):
@@ -4218,12 +5717,12 @@ class WeaponShopSlot extends Control:
 		if panel_shader != null:
 			_mat = ShaderMaterial.new()
 			_mat.shader = panel_shader
-			_mat.set_shader_parameter(&"corner_radius", 9.0)
+			_mat.set_shader_parameter(&"corner_radius", 10.0)
 			_mat.set_shader_parameter(&"border_width", GamePDA.UI_BORDER_W)
 			_mat.set_shader_parameter(&"enable_dot_grid", 1.0)
-			_mat.set_shader_parameter(&"fill_color", COL_PANEL_DEEP)
+			_mat.set_shader_parameter(&"fill_color", Color("#070610e8") if _locked else COL_PANEL_DEEP)
 			_mat.set_shader_parameter(&"dot_color", COL_DOT)
-			_mat.set_shader_parameter(&"border_color", COL_PURPLE_MUTED)
+			_mat.set_shader_parameter(&"border_color", COL_PURPLE_DIM if _locked else COL_PURPLE_MUTED)
 			_mat.set_shader_parameter(&"inner_glint_color", COL_PURPLE_GLINT)
 			_bg.material = _mat
 		add_child(_bg)
@@ -4250,8 +5749,12 @@ class WeaponShopSlot extends Control:
 		queue_redraw()
 
 	func _refresh_border() -> void:
-		var hi: bool = _hovered or _equipped
-		if _mat != null:
+		if _mat == null:
+			return
+		if _locked:
+			_mat.set_shader_parameter(&"border_color", COL_PURPLE if _hovered else COL_PURPLE_DIM)
+		else:
+			var hi: bool = _hovered or _equipped
 			_mat.set_shader_parameter(&"border_color", COL_HIGHLIGHT if hi else COL_PURPLE_MUTED)
 		queue_redraw()
 
@@ -4263,52 +5766,60 @@ class WeaponShopSlot extends Control:
 				accept_event()
 
 	func _process(delta: float) -> void:
-		if not is_visible_in_tree() or _gun_tex == null or _gun_frames <= 1:
+		if _locked or not is_visible_in_tree() or _gun_tex == null or _gun_frames <= 1:
 			return
 		var fps: float = 10.5 if (_hovered or _equipped) else 4.5
 		_anim_t += delta * fps
 		queue_redraw()
 
 	func _draw() -> void:
-		var footer_h: float = 24.0 if size.y < 105.0 else 32.0
-		var art_h: float = maxf(size.y - footer_h, 36.0)
-		var hi: bool = _hovered or _equipped
+		var art_w: float = 96.0
+		var hi: bool = (not _locked) and (_hovered or _equipped)
 
-		# 1. Animated 8-frame weapon sprite centered in the top region
+		# 1. Left Art Bay: Crisp 2x integer 80x80 animated weapon sprite (or faded + padlock if Tier II locked!)
 		if _gun_tex != null:
-			var fi: int = int(floorf(_anim_t)) % maxi(_gun_frames, 1)
+			var fi: int = 0 if _locked else (int(floorf(_anim_t)) % maxi(_gun_frames, 1))
 			var src_r: Rect2 = Rect2(float(fi) * _gun_fw, 0.0, _gun_fw, _gun_fh)
-			var avail: float = minf(size.x - 16.0, art_h - 10.0)
-			var dst_sz: float = 80.0 if avail >= 80.0 else (40.0 if avail >= 40.0 else maxf(floorf(avail), 28.0))
-			var dst_p: Vector2 = Vector2(floorf((size.x - dst_sz) * 0.5), floorf((art_h - dst_sz) * 0.5))
-			draw_texture_rect_region(_gun_tex, Rect2(dst_p, Vector2(dst_sz, dst_sz)), src_r)
+			var dst_sz: float = 80.0
+			var dst_p: Vector2 = Vector2(floorf((art_w - dst_sz) * 0.5) + 4.0, floorf((size.y - dst_sz) * 0.5))
+			var mod_col: Color = Color(0.56, 0.54, 0.64, 0.28) if _locked else Color.WHITE
+			draw_texture_rect_region(_gun_tex, Rect2(dst_p, Vector2(dst_sz, dst_sz)), src_r, mod_col)
 
-		if _equipped:
-			GamePDA.draw_px_text(self, Vector2(8.0, 6.0), "EQ", COL_HIGHLIGHT, 1)
+		if _locked:
+			GamePDA.draw_pixel_lock(self, Vector2(floorf(art_w * 0.5) + 4.0, floorf(size.y * 0.5)), COL_TEXT_DIM, 2.5)
+		elif _equipped:
+			GamePDA.draw_px_text(self, Vector2(10.0, 9.0), "EQ", COL_HIGHLIGHT, 1)
 
-		# 2. 1px Hairline Divider + Weapon Name (left) & Weapon Price (right), matching Orbitals!
-		var pad_x: float = 8.0
-		draw_rect(Rect2(pad_x, art_h, maxf(size.x - pad_x * 2.0, 4.0), 1.0), COL_PURPLE_DIM, true)
+		# 2. Vertical Hairline Divider
+		var div_x: float = art_w + 6.0
+		draw_rect(Rect2(div_x, 12.0, 1.0, size.y - 24.0), COL_PURPLE_DIM, true)
 
-		var row_y: float = art_h + floorf((footer_h - 5.0) * 0.5)
-		var name_col: Color = COL_HIGHLIGHT if hi else COL_TEXT_NORMAL
-		GamePDA.draw_px_text(self, Vector2(pad_x, row_y), _short_name, name_col, 1)
+		# 3. Spacious Right Info Column (scale=2 title & price, clean breathing room)
+		var tx: float = div_x + 12.0
+		var avail_w: float = maxf(size.x - tx - 12.0, 48.0)
+		var name_col: Color = COL_TEXT_MUTED if _locked else (COL_HIGHLIGHT if hi else COL_TEXT_NORMAL)
+		GamePDA.draw_px_text(self, Vector2(tx, 18.0), _display_name, name_col, 2)
 
-		var price_str: String = "OWNED" if _owned else ("%dC" % _cost)
-		var pw: float = GamePDA.measure_px_text(price_str, 1)
-		GamePDA.draw_px_text(self, Vector2(size.x - pad_x - pw - 6.0, row_y), price_str, COL_HIGHLIGHT if hi else COL_TEXT_DIM, 1)
-		draw_rect(Rect2(size.x - pad_x - 3.0, row_y + 1.0, 3.0, 3.0), COL_HIGHLIGHT if hi else _accent, true)
+		draw_rect(Rect2(tx, 36.0, avail_w, 1.0), COL_PURPLE_DIM, true)
+
+		var tier_str: String = "TIER II // LOCKED" if _locked else ("TIER II" if _tier == 2 else "TIER I // READY")
+		GamePDA.draw_px_text(self, Vector2(tx, 46.0), tier_str, COL_TEXT_MUTED if _locked else COL_TEXT_DIM, 1)
+
+		var price_str: String = "LOCKED" if _locked else ("OWNED" if _owned else ("%dC" % _cost))
+		var p_col: Color = COL_TEXT_MUTED if _locked else (COL_HIGHLIGHT if hi else COL_TEXT_NORMAL)
+		GamePDA.draw_px_text(self, Vector2(tx, 76.0), price_str, p_col, 2)
+
+		if not _locked:
+			draw_rect(Rect2(size.x - 16.0, 79.0, 4.0, 4.0), COL_HIGHLIGHT if hi else _accent, true)
 
 
 # ==============================================================================
-# CUSTOM CONTROL 13: ON-SCREEN HUD-STYLE AMMO SHOP SLOT
+# CUSTOM CONTROL 13: BIG SPACIOUS HORIZONTAL AMMO SHOP CARD (224x106)
 # ==============================================================================
 class AmmoShopSlot extends Control:
 	signal pressed()
 
-	const COL_DOTTED: Color      = Color("#4d3978d8")
-	const COL_DOTTED_BASE: Color = Color("#2d214cb8")
-	const COL_CRIT: Color        = Color("#f26659ff")
+	const COL_CRIT: Color = Color("#f26659ff")
 
 	var _ammo_id: StringName = &"plasma"
 	var _label: String = "PLASMA"
@@ -4339,8 +5850,9 @@ class AmmoShopSlot extends Control:
 		_cost = cost_c
 		_accent = acc_col
 		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		mouse_filter = Control.MOUSE_FILTER_PASS
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		custom_minimum_size = Vector2(120.0, 62.0)
+		custom_minimum_size = Vector2(224.0, 106.0)
 
 		var apath: String = str(GamePDA.AMMO_ICON_PATHS.get(aid, ""))
 		if apath != "" and ResourceLoader.exists(apath):
@@ -4358,7 +5870,7 @@ class AmmoShopSlot extends Control:
 			_mat.set_shader_parameter(&"enable_dot_grid", 1.0)
 			_mat.set_shader_parameter(&"fill_color", COL_PANEL_DEEP)
 			_mat.set_shader_parameter(&"dot_color", COL_DOT)
-			_mat.set_shader_parameter(&"border_color", COL_PURPLE)
+			_mat.set_shader_parameter(&"border_color", COL_PURPLE_MUTED)
 			_mat.set_shader_parameter(&"inner_glint_color", COL_PURPLE_GLINT)
 			_bg.material = _mat
 		add_child(_bg)
@@ -4382,7 +5894,7 @@ class AmmoShopSlot extends Control:
 
 	func _refresh_border() -> void:
 		if _mat != null:
-			_mat.set_shader_parameter(&"border_color", COL_HIGHLIGHT if _hovered else COL_PURPLE)
+			_mat.set_shader_parameter(&"border_color", COL_HIGHLIGHT if _hovered else COL_PURPLE_MUTED)
 		queue_redraw()
 
 	func _gui_input(event: InputEvent) -> void:
@@ -4393,57 +5905,50 @@ class AmmoShopSlot extends Control:
 				accept_event()
 
 	func _draw() -> void:
-		var rw: float = size.x
-		var rh: float = size.y
+		var art_w: float = 60.0
 		var ratio: float = clampf(float(_cur_stock) / float(_max_stock), 0.0, 1.0)
-		var txt_scale: int = 2 if (rw >= 200.0 and rh >= 74.0) else 1
-		var top_y: float = 8.0
-		var pad_x: float = 10.0
 
-		var left_str: String = "%s %dC" % [_label, _cost]
-		GamePDA.draw_px_text(self, Vector2(pad_x, top_y), left_str, COL_HIGHLIGHT if _hovered else COL_TEXT_NORMAL, txt_scale)
+		# 1. Left Ammo Sprite Display (crisp 2x native 16x16 -> 32x32 + accent pip)
+		if _ammo_tex != null:
+			var sp_p: Vector2 = Vector2(floorf((art_w - 32.0) * 0.5) + 4.0, floorf((size.y - 32.0) * 0.5) - 2.0)
+			draw_texture_rect(_ammo_tex, Rect2(sp_p, Vector2(32.0, 32.0)), false)
+			draw_rect(Rect2(floorf(art_w * 0.5) + 2.0, sp_p.y + 38.0, 4.0, 4.0), COL_HIGHLIGHT if _hovered else _accent, true)
 
-		var cur_str: String = str(_cur_stock)
-		var max_str: String = "/%d" % _max_stock
-		var w_max: float = GamePDA.measure_px_text(max_str, txt_scale)
-		var w_cur: float = GamePDA.measure_px_text(cur_str, txt_scale)
-		var cur_col: Color = COL_CRIT if _cur_stock <= 0 else (COL_HIGHLIGHT if (_hovered or ratio <= 0.30) else COL_TEXT_NORMAL)
-		var right_edge: float = rw - pad_x
-		GamePDA.draw_px_text(self, Vector2(right_edge - w_max, top_y), max_str, COL_TEXT_MUTED, txt_scale)
-		GamePDA.draw_px_text(self, Vector2(right_edge - w_max - w_cur - 2.0, top_y), cur_str, cur_col, txt_scale)
+		# 2. Vertical Hairline Divider
+		var div_x: float = art_w + 6.0
+		draw_rect(Rect2(div_x, 12.0, 1.0, size.y - 24.0), COL_PURPLE_DIM, true)
 
-		var div_y: float = top_y + float(5 * txt_scale) + 5.0
-		draw_rect(Rect2(pad_x, div_y, maxf(rw - pad_x * 2.0, 4.0), 1.0), COL_PURPLE_DIM, true)
+		# 3. Spacious Right Info Column
+		var tx: float = div_x + 12.0
+		var avail_w: float = maxf(size.x - tx - 12.0, 48.0)
+		GamePDA.draw_px_text(self, Vector2(tx, 14.0), _label, COL_HIGHLIGHT if _hovered else COL_TEXT_NORMAL, 2)
 
-		var avail_w: float = maxf(rw - pad_x * 2.0, 32.0)
-		var cell_count: int = clampi(int(floorf(avail_w / 18.0)), 5, 10)
-		var filled_cells: int = 0
-		if _cur_stock > 0:
-			filled_cells = clampi(int(ceilf(ratio * float(cell_count) - 0.0001)), 1, cell_count)
+		var stock_str: String = "%d/%d" % [_cur_stock, _max_stock]
+		var sw: float = GamePDA.measure_px_text(stock_str, 1)
+		var s_col: Color = COL_CRIT if _cur_stock <= 0 else (COL_HIGHLIGHT if _hovered else COL_TEXT_DIM)
+		GamePDA.draw_px_text(self, Vector2(size.x - 12.0 - sw, 17.0), stock_str, s_col, 1)
 
-		var step: float = floorf(avail_w / float(cell_count))
-		var start_x: float = floorf((rw - step * float(cell_count)) * 0.5)
-		var cell_area_h: float = maxf(rh - div_y - 6.0, 22.0)
-		var slot_y: float = div_y + floorf((cell_area_h - 20.0) * 0.5) + 2.0
+		draw_rect(Rect2(tx, 32.0, avail_w, 1.0), COL_PURPLE_DIM, true)
 
-		for i: int in range(cell_count):
-			var sx: float = start_x + float(i) * step
-			var cx: float = sx + floorf(step * 0.5)
-			if i < filled_cells:
-				if _ammo_tex != null:
-					draw_texture_rect(_ammo_tex, Rect2(floorf(cx - 8.0), slot_y, 16.0, 16.0), false)
-				else:
-					draw_rect(Rect2(cx - 3.0, slot_y + 3.0, 6.0, 10.0), _accent, true)
-				draw_rect(Rect2(cx - 1.0, slot_y + 18.0, 2.0, 2.0), COL_HIGHLIGHT if _hovered else _accent, true)
-			else:
-				for d_i: int in range(4):
-					var dy: float = slot_y + 2.0 + float(d_i) * 4.0
-					draw_rect(Rect2(cx - 1.0, dy, 2.0, 2.0), COL_DOTTED, true)
-				draw_rect(Rect2(cx - 1.0, slot_y + 18.0, 2.0, 2.0), COL_DOTTED_BASE, true)
+		# Clean 10-cell stock gauge
+		var cells: int = 10
+		var filled: int = clampi(int(ceilf(ratio * float(cells) - 0.0001)), 1, cells) if _cur_stock > 0 else 0
+		var cell_gap: float = 3.0
+		var cell_w: float = floorf((avail_w - cell_gap * float(cells - 1)) / float(cells))
+		for ci: int in range(cells):
+			var cx: float = tx + float(ci) * (cell_w + cell_gap)
+			var is_f: bool = ci < filled
+			var c_col: Color = (COL_HIGHLIGHT if _hovered else COL_PURPLE_MUTED) if is_f else COL_PURPLE_DIM
+			draw_rect(Rect2(cx, 44.0, cell_w, 12.0), c_col, is_f)
+			if not is_f:
+				draw_rect(Rect2(cx, 44.0, cell_w, 12.0), COL_PURPLE_DIM, false, 1.0)
+
+		var cost_str: String = "+%d // %dC" % [_pack_size, _cost]
+		GamePDA.draw_px_text(self, Vector2(tx, 74.0), cost_str, COL_HIGHLIGHT if _hovered else COL_TEXT_NORMAL, 2)
 
 
 # ==============================================================================
-# CUSTOM CONTROL 14: CLOSED FOLDED ORBITAL SQUARE SHOP SLOT
+# CUSTOM CONTROL 14: BIG SPACIOUS HORIZONTAL ORBITAL STATION CARD (236x116)
 # ==============================================================================
 class OrbitalShopSlot extends Control:
 	signal pressed()
@@ -4462,8 +5967,9 @@ class OrbitalShopSlot extends Control:
 		_cost = int(data.get("cost", 300))
 		_accent = data.get("accent", COL_PURPLE_HI) as Color
 		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		mouse_filter = Control.MOUSE_FILTER_PASS
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		custom_minimum_size = Vector2(96.0, 74.0)
+		custom_minimum_size = Vector2(236.0, 116.0)
 
 		var tpath: String = str(data.get("tex", ""))
 		if tpath != "" and ResourceLoader.exists(tpath):
@@ -4476,7 +5982,7 @@ class OrbitalShopSlot extends Control:
 		if panel_shader != null:
 			_mat = ShaderMaterial.new()
 			_mat.shader = panel_shader
-			_mat.set_shader_parameter(&"corner_radius", 9.0)
+			_mat.set_shader_parameter(&"corner_radius", 10.0)
 			_mat.set_shader_parameter(&"border_width", GamePDA.UI_BORDER_W)
 			_mat.set_shader_parameter(&"enable_dot_grid", 1.0)
 			_mat.set_shader_parameter(&"fill_color", COL_PANEL_DEEP)
@@ -4512,23 +6018,127 @@ class OrbitalShopSlot extends Control:
 				accept_event()
 
 	func _draw() -> void:
-		var footer_h: float = 24.0 if size.y < 105.0 else 32.0
-		var art_h: float = maxf(size.y - footer_h, 36.0)
+		var art_w: float = 96.0
 
+		# 1. Left Art Bay: Exact 2x integer 80x80 folded closed orbital cube sprite!
 		if _sheet_tex != null:
-			var avail: float = minf(size.x - 16.0, art_h - 10.0)
-			var draw_sz: float = 80.0 if avail >= 80.0 else (40.0 if avail >= 40.0 else maxf(floorf(avail), 28.0))
-			var dst_p: Vector2 = Vector2(floorf((size.x - draw_sz) * 0.5), floorf((art_h - draw_sz) * 0.5))
-			draw_texture_rect_region(_sheet_tex, Rect2(dst_p, Vector2(draw_sz, draw_sz)), GamePDA.ORBITAL_CLOSED_SRC_RECT)
+			var dst_sz: float = 80.0
+			var dst_p: Vector2 = Vector2(floorf((art_w - dst_sz) * 0.5) + 4.0, floorf((size.y - dst_sz) * 0.5))
+			draw_texture_rect_region(_sheet_tex, Rect2(dst_p, Vector2(dst_sz, dst_sz)), GamePDA.ORBITAL_CLOSED_SRC_RECT)
 
-		var pad_x: float = 8.0
-		draw_rect(Rect2(pad_x, art_h, maxf(size.x - pad_x * 2.0, 4.0), 1.0), COL_PURPLE_DIM, true)
+		# 2. Vertical Hairline Divider
+		var div_x: float = art_w + 6.0
+		draw_rect(Rect2(div_x, 12.0, 1.0, size.y - 24.0), COL_PURPLE_DIM, true)
 
-		var row_y: float = art_h + floorf((footer_h - 5.0) * 0.5)
-		var name_col: Color = COL_HIGHLIGHT if _hovered else COL_TEXT_NORMAL
-		GamePDA.draw_px_text(self, Vector2(pad_x, row_y), _name, name_col, 1)
+		# 3. Spacious Right Info Column (scale=2 name & price)
+		var tx: float = div_x + 12.0
+		var avail_w: float = maxf(size.x - tx - 12.0, 48.0)
+		GamePDA.draw_px_text(self, Vector2(tx, 18.0), _name, COL_HIGHLIGHT if _hovered else COL_TEXT_NORMAL, 2)
+
+		draw_rect(Rect2(tx, 36.0, avail_w, 1.0), COL_PURPLE_DIM, true)
+		GamePDA.draw_px_text(self, Vector2(tx, 46.0), "ORBITAL CUBE", COL_TEXT_DIM, 1)
 
 		var cost_str: String = "%dC" % _cost
-		var cw: float = GamePDA.measure_px_text(cost_str, 1)
-		GamePDA.draw_px_text(self, Vector2(size.x - pad_x - cw - 6.0, row_y), cost_str, COL_HIGHLIGHT if _hovered else COL_TEXT_DIM, 1)
-		draw_rect(Rect2(size.x - pad_x - 3.0, row_y + 1.0, 3.0, 3.0), COL_HIGHLIGHT if _hovered else _accent, true)
+		GamePDA.draw_px_text(self, Vector2(tx, 76.0), cost_str, COL_HIGHLIGHT if _hovered else COL_TEXT_NORMAL, 2)
+		draw_rect(Rect2(size.x - 16.0, 79.0, 4.0, 4.0), COL_HIGHLIGHT if _hovered else _accent, true)
+
+
+# ==============================================================================
+# CUSTOM CONTROL 15: LOCKED SHIPYARD PREVIEW PANEL
+# Displays a greyed-out silhouette of the active ship shown in Ship & Cargo,
+# over the exact same StarryNebulaBackdrop + 2D blueprint grid lines + lock!
+# ==============================================================================
+class ShipyardPreviewPanel extends Control:
+	var _star_bg: StarryNebulaBackdrop = null
+	var _ship_tex: Texture2D = null
+	var _ship_name: String = "STRIKE CRUISER (V-13)"
+	var _locked: bool = true
+
+	func _init(panel_shader: Shader = null, is_locked: bool = true) -> void:
+		_locked = is_locked
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		clip_contents = true
+		custom_minimum_size = Vector2(0.0, 240.0)
+
+		# Exact same smooth nebula gradient + twinkling stars as the Ship Cargo display!
+		_star_bg = StarryNebulaBackdrop.new(panel_shader, 7331, 0.0, 10.0)
+		_star_bg.show_behind_parent = true
+		add_child(_star_bg)
+
+		resized.connect(_sync_bg)
+		call_deferred(&"_sync_bg")
+
+	func set_ship_schematic(data: Dictionary) -> void:
+		_ship_name = str(data.get("name", "STRIKE CRUISER (V-13)"))
+		var tpath: String = str(data.get("tex", ""))
+		_ship_tex = (load(tpath) as Texture2D) if ResourceLoader.exists(tpath) else null
+		queue_redraw()
+
+	func step_animation(t: float) -> void:
+		if _star_bg != null:
+			_star_bg.step_animation(t)
+
+	func _sync_bg() -> void:
+		# Lock exact 4:3 horizontal aspect ratio stretched edge-to-edge across the full window width
+		if size.x > 64.0:
+			var target_h: float = maxf(floorf(size.x * 0.75), 180.0)
+			if absf(custom_minimum_size.y - target_h) >= 2.0:
+				custom_minimum_size = Vector2(0.0, target_h)
+		if _star_bg != null:
+			_star_bg.position = Vector2.ZERO
+			_star_bg.size = size
+		queue_redraw()
+
+	func _draw() -> void:
+		var w: float = size.x
+		var h: float = size.y
+		if w < 64.0 or h < 64.0:
+			return
+
+		# 1. Crisp 2D Blueprint Grid Lines Across the Shipyard Window
+		var step: float = 24.0
+		var cx: float = floorf(w * 0.5)
+		var cy: float = floorf(h * 0.5)
+		var cols_half: int = int(ceilf(w / step))
+		var rows_half: int = int(ceilf(h / step))
+
+		for gx: int in range(-cols_half, cols_half + 1):
+			var px: float = cx + float(gx) * step
+			if px <= 4.0 or px >= w - 4.0:
+				continue
+			var maj: bool = (gx % 4 == 0)
+			var col: Color = Color(COL_PURPLE_MUTED.r, COL_PURPLE_MUTED.g, COL_PURPLE_MUTED.b, 0.24 if maj else 0.11)
+			draw_line(Vector2(px, 4.0), Vector2(px, h - 4.0), col, 1.0, false)
+
+		for gy: int in range(-rows_half, rows_half + 1):
+			var py: float = cy + float(gy) * step
+			if py <= 4.0 or py >= h - 4.0:
+				continue
+			var maj: bool = (gy % 4 == 0)
+			var col: Color = Color(COL_PURPLE_MUTED.r, COL_PURPLE_MUTED.g, COL_PURPLE_MUTED.b, 0.24 if maj else 0.11)
+			draw_line(Vector2(4.0, py), Vector2(w - 4.0, py), col, 1.0, false)
+
+		# 2. Greyed-Out Active Ship Holo Silhouette (synced live with Ship & Cargo!)
+		if _ship_tex != null:
+			var ship_sz: float = clampf(floorf(minf(w * 0.50, h * 0.66)), 120.0, 340.0)
+			var ship_pos: Vector2 = Vector2(floorf(cx - ship_sz * 0.5), floorf(cy - ship_sz * 0.5))
+			var grey_tint: Color = Color(0.46, 0.45, 0.52, 0.42) if _locked else Color(0.76, 0.72, 0.92, 0.72)
+			draw_texture_rect(_ship_tex, Rect2(ship_pos, Vector2(ship_sz, ship_sz)), false, grey_tint)
+
+		# 3. Top-left Hull Tag & Center Locked Overlay
+		GamePDA.draw_px_text(self, Vector2(12.0, 10.0), "ACTIVE HULL: " + _ship_name, COL_TEXT_DIM, 1)
+
+		if _locked:
+			# Subtle frosted dark strip across center + crisp pixel padlock + lock notice
+			var badge_w: float = 216.0
+			var badge_h: float = 48.0
+			var bx: float = floorf(cx - badge_w * 0.5)
+			var by: float = floorf(cy - badge_h * 0.5)
+			draw_rect(Rect2(bx, by, badge_w, badge_h), Color(0.031, 0.027, 0.071, 0.82), true)
+			draw_rect(Rect2(bx, by, badge_w, badge_h), COL_PURPLE, false, GamePDA.UI_BORDER_W)
+
+			GamePDA.draw_pixel_lock(self, Vector2(bx + 22.0, cy), COL_TEXT_NORMAL, 2.0)
+			GamePDA.draw_px_text(self, Vector2(bx + 42.0, by + 11.0), "SHIPYARD LOCKED", COL_HIGHLIGHT, 2)
+			GamePDA.draw_px_text(self, Vector2(bx + 42.0, by + 30.0), "CIV TIER II REQUIRED", COL_TEXT_DIM, 1)
+		else:
+			GamePDA.draw_px_text(self, Vector2(12.0, h - 16.0), "[ ONLINE // SELECT HULL UPGRADE ]", COL_TEXT_NORMAL, 1)
