@@ -52,6 +52,14 @@ const GALAXY_MARKER_SIZE: float = 6000.0
 @export var spawn_test_asteroids_on_start: bool = false
 @export var cluster_respawn_time: float = 600.0 # 10 minutes after depletion
 
+@export_group("Pirate Turret Clusters (Testing)")
+const PirateTurretClusterScript = preload("res://scenes/asteroids/pirate_turret_asteroid_cluster.gd")
+@export var pirate_turret_cluster_scene: PackedScene = preload("res://scenes/asteroids/PirateTurretAsteroidCluster.tscn")
+@export var spawn_test_pirate_turret_clusters: bool = true
+@export var max_test_pirate_planets_in_start_system: int = 2
+@export var pirate_turret_clusters_per_planet: int = 2
+@export var pirate_cluster_orbit_gap: float = 340.0
+
 @export_group("Galaxy Generation")
 @export var universe_seed: int = 98765
 @export var galaxy_system_count: int = 80
@@ -493,6 +501,27 @@ func _find_start_position() -> Vector2:
 			var planet: Dictionary = bodies[home_idx]
 			planet["is_populated_homeworld"] = true
 			var planet_pos := positions[home_idx]
+			if spawn_test_pirate_turret_clusters and max_test_pirate_planets_in_start_system > 0:
+				var uninhabited_candidates: Array[Dictionary] = []
+				for bi in range(1, bodies.size()):
+					if bi == home_idx:
+						continue
+					var b_dict: Dictionary = bodies[bi]
+					if str(b_dict.get("class", "")) != "planet":
+						continue
+					if bool(b_dict.get("is_populated_homeworld", false)):
+						continue
+					uninhabited_candidates.append({
+						"index": bi,
+						"dist2": planet_pos.distance_squared_to(positions[bi]),
+					})
+				uninhabited_candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+					return float(a["dist2"]) < float(b["dist2"])
+				)
+				var pick_n: int = mini(max_test_pirate_planets_in_start_system, uninhabited_candidates.size())
+				for pi in range(pick_n):
+					var p_idx: int = int(uninhabited_candidates[pi]["index"])
+					bodies[p_idx]["has_test_pirate_turret_cluster"] = true
 			var away := planet_pos.normalized() if planet_pos.length_squared() > 1.0 else Vector2.RIGHT
 			var visual_scale: float = float(planet.get("render_config", {}).get("visual_scale", 1.0))
 			var safe_radius: float = float(planet["size_px"]) * 0.5 * maxf(1.0, visual_scale)
@@ -768,6 +797,42 @@ func _spawn_body(record: Dictionary, body: Dictionary, local_pos: Vector2) -> vo
 		if overlay != null:
 			body_node.add_child(overlay)
 			overlay.setup(size * 0.5)
+
+	if (
+		spawn_test_pirate_turret_clusters
+		and bool(body.get("has_test_pirate_turret_cluster", false))
+		and pirate_turret_cluster_scene != null
+	):
+		var cluster_count: int = maxi(pirate_turret_clusters_per_planet, 1)
+		var base_seed: int = int(body.get("seed", 1)) ^ 0x51A7E
+		var base_ang: float = fposmod(float(abs(base_seed % 3600)) * 0.0017453, TAU)
+		var p_zone: String = str(body.get("zone", "goldilocks"))
+		var p_star_type: String = str(record.get("star_type", "red_dwarf"))
+		var spawned_clusters: Array = []
+
+		for ci in range(cluster_count):
+			var pirate_cluster := pirate_turret_cluster_scene.instantiate() as PirateTurretClusterScript
+			if pirate_cluster == null:
+				continue
+			var c_seed: int = base_seed ^ (ci * 0x9E377 + 17)
+			var c_ang: float = wrapf(base_ang + (TAU * float(ci) / float(cluster_count)), 0.0, TAU)
+			var c_gap: float = pirate_cluster_orbit_gap + float(ci % 2) * 85.0
+			pirate_cluster.name = "PirateTurretAsteroidCluster_%d" % ci
+			pirate_cluster.configure_orbit(
+				c_seed,
+				record["world_pos"] as Vector2,
+				size * 0.5,
+				c_gap,
+				c_ang,
+				0.022,
+				p_zone,
+				body_type,
+				p_star_type
+			)
+			body_node.add_child(pirate_cluster)
+			spawned_clusters.append(pirate_cluster)
+
+		live_bodies[system_seed][int(body["index"])]["pirate_turret_clusters"] = spawned_clusters
 
 
 func _resolve_asteroid_cluster_scene() -> void:
@@ -1105,6 +1170,39 @@ func get_radar_data(
 				"has_ring": bool(body.get("has_ring", body_type == "gas_giant")),
 				"color": UniverseGenerator.BODY_COLOR.get(body_type, Color.WHITE),
 			})
+			if bool(body.get("has_test_pirate_turret_cluster", false)):
+				var radar_sys_seed: int = int(record["system_seed"])
+				var b_idx: int = int(body["index"])
+				var planet_world_p: Vector2 = sys_pos + positions[b_idx]
+				var added_live_pt: bool = false
+				if live_bodies.has(radar_sys_seed) and (live_bodies[radar_sys_seed] as Dictionary).has(b_idx):
+					var live_b: Dictionary = live_bodies[radar_sys_seed][b_idx]
+					var live_arr: Array = live_b.get("pirate_turret_clusters", [])
+					if not live_arr.is_empty():
+						added_live_pt = true
+						for item in live_arr:
+							if not is_instance_valid(item):
+								continue
+							var live_pt := item as PirateTurretClusterScript
+							if live_pt != null and not live_pt.is_cleared:
+								contacts.append({
+									"pos": live_pt.global_position,
+									"kind": "asteroid_cluster",
+									"type": "pirate_turret_cluster",
+									"has_ring": false,
+									"color": Color(0.92, 0.24, 0.30, 1.0),
+								})
+				if not added_live_pt:
+					var c_cnt: int = maxi(pirate_turret_clusters_per_planet, 1)
+					for ci in range(c_cnt):
+						var ang_f: float = TAU * float(ci) / float(c_cnt)
+						contacts.append({
+							"pos": planet_world_p + Vector2.from_angle(ang_f) * 420.0,
+							"kind": "asteroid_cluster",
+							"type": "pirate_turret_cluster",
+							"has_ring": false,
+							"color": Color(0.92, 0.24, 0.30, 1.0),
+						})
 
 		for cluster_data in _get_active_system_clusters(record):
 			contacts.append({
@@ -1150,7 +1248,7 @@ func _setup_star_light() -> void:
 	_star_light = PointLight2D.new()
 	_star_light.name = "StarLight"
 	_star_light.texture = tex
-	_star_light.texture_scale = 8.0
+	_star_light.texture_scale = 18.0
 	_star_light.height = star_light_height
 	_star_light.blend_mode = Light2D.BLEND_MODE_ADD
 	_star_light.range_item_cull_mask = 2
@@ -1199,7 +1297,7 @@ func _update_star_light() -> void:
 			_star_light.color = Color(1.0, 0.94, 0.78)
 
 	var proximity := clampf(1.0 - (dist / UniverseGenerator.SYSTEM_RADIUS), 0.0, 1.0)
-	_star_light.energy = star_light_base_energy * (0.45 + 0.55 * proximity) + pow(proximity, 3.0) * star_light_close_boost
+	_star_light.energy = star_light_base_energy * (0.65 + 0.35 * proximity) + pow(proximity, 3.0) * star_light_close_boost
 
 func _setup_atmosphere_wash() -> void:
 	var wash_layer := CanvasLayer.new()

@@ -1,0 +1,10 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scenes/asteroids/pirate_turret_asteroid_cluster.gd" id="1_cluster"]
+
+[node name="PirateTurretAsteroidCluster" type="Node2D"]
+script = ExtResource("1_cluster")
+
+[node name="BackgroundChunks" type="Node2D" parent="."]
+
+[node name="FortifiedAsteroids" type="Node2D" parent="."]

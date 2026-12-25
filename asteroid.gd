@@ -74,6 +74,8 @@ static var _variant_shader_cache: Dictionary = {}
 @export var size_tier: SizeTier = SizeTier.LARGE
 @export var health: float = 50.0
 @export var is_background_decor: bool = false
+@export var force_chunky_shape: bool = false
+@export var start_turret_protected: bool = false
 # World pixels per art pixel (4 gives 64x64 art px for Large, 32x32 Medium, 16x16 Small)
 @export_range(1, 8) var art_pixel_size: int = 4
 @export var min_spin_speed: float = 0.08
@@ -134,6 +136,8 @@ var _crack_dirty: bool = false
 
 var _extra_colliders: Array[CollisionShape2D] = []
 var _debris_tween: Tween
+var _mounted_turrets: Array[Dictionary] = [] # {"node": Node2D, "chunk_id": int}
+var _turret_protected: bool = false
 
 
 func _ready() -> void:
@@ -151,8 +155,15 @@ func _ready() -> void:
 		polygon.z_index = 0
 		set_physics_process(false)
 	else:
-		collision_layer = 2
-		collision_mask = 2 # Change to (1 | 2) if your player ship is on Layer 1 and should also collide
+		_turret_protected = start_turret_protected
+		if _turret_protected:
+			collision_layer = 0
+			collision_mask = 0
+			if base_collision_shape != null:
+				base_collision_shape.disabled = true
+		else:
+			collision_layer = 2
+			collision_mask = 2 # Change to (1 | 2) if your player ship is on Layer 1 and should also collide
 		gravity_scale = 0.0
 		lock_rotation = false
 		can_sleep = true
@@ -367,7 +378,11 @@ func _generate_fresh_chunk_cluster(rng: RandomNumberGenerator) -> void:
 		_:
 			desired_chunks = rng.randi_range(1, 2)
 
-	var shape_type: ClusterShape = rng.randi_range(0, 3) as ClusterShape
+	var shape_type: ClusterShape
+	if force_chunky_shape:
+		shape_type = ClusterShape.CONVEX_BLOB if rng.randf() < 0.72 else ClusterShape.TWIN_LOBE
+	else:
+		shape_type = rng.randi_range(0, 3) as ClusterShape
 	var orient := rng.randf_range(0.0, TAU)
 	var center := Vector2(_tex_size * 0.5, _tex_size * 0.5)
 	var max_r := float(_tex_size) * 0.36
@@ -1580,12 +1595,13 @@ func _rebuild_compound_colliders() -> void:
 		var shape := ConvexPolygonShape2D.new()
 		shape.points = hull
 		if first:
-			base_collision_shape.set_deferred("disabled", false)
+			base_collision_shape.set_deferred("disabled", _turret_protected)
 			base_collision_shape.set_deferred("shape", shape)
 			first = false
 		else:
 			var extra := CollisionShape2D.new()
 			extra.shape = shape
+			extra.disabled = _turret_protected
 			call_deferred("add_child", extra)
 			_extra_colliders.append(extra)
 
@@ -1603,7 +1619,7 @@ func update_star_light(star_pos: Vector2) -> void:
 
 
 func take_damage(amount: float, hit_global_pos: Vector2 = Vector2.ZERO) -> void:
-	if is_destroying or is_background_decor:
+	if is_destroying or is_background_decor or _turret_protected:
 		return
 	
 	health -= amount
@@ -2106,6 +2122,29 @@ func _detach_chunk_island(chunk_ids: Array, min_x: int, min_y: int, max_x: int, 
 	var break_dir_local := origin_delta_local.normalized() if origin_delta_local.length_squared() > 0.01 else Vector2.RIGHT
 	_trigger_debris_burst(origin_delta_local * 0.55, break_dir_local)
 
+	var transferring_turrets: Array[Dictionary] = []
+	for ti in range(_mounted_turrets.size() - 1, -1, -1):
+		var entry: Dictionary = _mounted_turrets[ti]
+		var raw_t: Variant = entry.get("node")
+		if not is_instance_valid(raw_t):
+			_mounted_turrets.remove_at(ti)
+			continue
+		var t_node := raw_t as Node2D
+		var t_cid: int = int(entry.get("chunk_id", -1))
+		if id_set.has(t_cid):
+			_mounted_turrets.remove_at(ti)
+			if new_tier == SizeTier.SMALL:
+				if t_node.has_method(&"destroy_turret"):
+					t_node.call(&"destroy_turret", true)
+				else:
+					t_node.queue_free()
+			else:
+				transferring_turrets.append({
+					"node": t_node,
+					"chunk_id": t_cid,
+					"child_local_pos": t_node.position - origin_delta_local,
+				})
+
 	call_deferred(
 		"_spawn_detached_region",
 		new_tier,
@@ -2118,7 +2157,8 @@ func _detach_chunk_island(chunk_ids: Array, min_x: int, min_y: int, max_x: int, 
 		pattern_origin_offset + origin_delta_local,
 		spawn_world,
 		global_rotation,
-		outward
+		outward,
+		transferring_turrets
 	)
 
 	if drops_on_chunk_break > 0:
@@ -2136,7 +2176,8 @@ func _spawn_detached_region(
 	new_origin_offset: Vector2,
 	spawn_pos: Vector2,
 	spawn_rot: float,
-	outward_dir: Vector2
+	outward_dir: Vector2,
+	transferring_turrets: Array[Dictionary] = []
 ) -> void:
 	if _cached_asteroid_scene == null:
 		_cached_asteroid_scene = load(scene_file_path) as PackedScene
@@ -2193,11 +2234,10 @@ func _spawn_detached_region(
 	# Ignore parent-child overlap for 0.3s while the detached chunk clears the fracture seam
 	add_collision_exception_with(piece)
 	piece.add_collision_exception_with(self)
-	get_tree().create_timer(0.3).timeout.connect(func() -> void:
-		if is_instance_valid(self) and is_instance_valid(piece):
-			remove_collision_exception_with(piece)
-			piece.remove_collision_exception_with(self)
-	)
+	var piece_ref: WeakRef = weakref(piece)
+	var ex_tw := create_tween()
+	ex_tw.tween_interval(0.3)
+	ex_tw.tween_callback(_clear_split_collision_exception.bind(piece_ref))
 
 	piece.linear_velocity = linear_velocity
 	piece.update_star_light(star_world_pos)
@@ -2207,7 +2247,32 @@ func _spawn_detached_region(
 	var spin_dir := -1.0 if randf() < 0.5 else 1.0
 	piece.angular_velocity = angular_velocity + spin_dir * randf_range(min_spin_speed * 1.1, max_spin_speed * 1.5)
 
+	for t_entry in transferring_turrets:
+		var raw_t: Variant = t_entry.get("node")
+		if not is_instance_valid(raw_t):
+			continue
+		var t_node := raw_t as Node2D
+		var t_cid: int = int(t_entry.get("chunk_id", -1))
+		var keep_rot: float = t_node.rotation
+		if t_node.get_parent() != null:
+			t_node.get_parent().remove_child(t_node)
+		piece.add_child(t_node)
+		t_node.position = t_entry["child_local_pos"] as Vector2
+		t_node.rotation = keep_rot
+		if t_node.has_method(&"bind_to_asteroid"):
+			t_node.call(&"bind_to_asteroid", piece, t_cid)
+		piece.register_mounted_turret(t_node, t_cid)
+
 func destroy_asteroid() -> void:
+	for entry in _mounted_turrets:
+		var raw_t: Variant = entry.get("node")
+		if is_instance_valid(raw_t):
+			var t_node := raw_t as Node2D
+			if t_node.has_method(&"destroy_turret"):
+				t_node.call(&"destroy_turret", true)
+			else:
+				t_node.queue_free()
+	_mounted_turrets.clear()
 	_spawn_fx_overlay(Vector2.ZERO, Vector2.RIGHT, randf_range(1.0, 999.0), true, true)
 
 	var drops_to_spawn: Array[StringName] = []
@@ -2273,7 +2338,8 @@ func _spawn_fx_overlay(
 
 		tw.tween_method(
 			func(t: float) -> void:
-				fx_mat.set_shader_parameter(&"debris_age", t),
+				if is_instance_valid(fx_mat):
+					fx_mat.set_shader_parameter(&"debris_age", t),
 			0.0,
 			d_life + 0.05,
 			d_life + 0.05
@@ -2288,7 +2354,8 @@ func _spawn_fx_overlay(
 
 		tw.tween_method(
 			func(t: float) -> void:
-				fx_mat.set_shader_parameter(&"smoke_age", t),
+				if is_instance_valid(fx_mat):
+					fx_mat.set_shader_parameter(&"smoke_age", t),
 			0.0,
 			s_life + 0.05,
 			s_life + 0.05
@@ -2401,9 +2468,7 @@ func _trigger_debris_burst(origin_local: Vector2, dir_local: Vector2) -> void:
 		_debris_tween.kill()
 	_debris_tween = create_tween()
 	_debris_tween.tween_method(
-		func(t: float) -> void:
-			if _mat != null:
-				_mat.set_shader_parameter(&"debris_age", t),
+		_set_debris_age,
 		0.0,
 		lifetime + 0.05,
 		lifetime + 0.05
@@ -2411,3 +2476,137 @@ func _trigger_debris_burst(origin_local: Vector2, dir_local: Vector2) -> void:
 
 	# 2. Front-layer particles render on a z_index=10 overlay ABOVE both parent & detached child chunks
 	_spawn_fx_overlay(origin_local, dir_n, burst_seed, true, false)
+func _set_debris_age(t: float) -> void:
+	if _mat != null:
+		_mat.set_shader_parameter(&"debris_age", t)
+
+
+func _clear_split_collision_exception(piece_ref: WeakRef) -> void:
+	if piece_ref == null:
+		return
+	var p_obj: Variant = piece_ref.get_ref()
+	if not is_instance_valid(p_obj):
+		return
+	var piece := p_obj as PhysicsBody2D
+	if piece != null:
+		remove_collision_exception_with(piece)
+		piece.remove_collision_exception_with(self)
+
+
+# ==============================================================================
+# PIRATE TURRET MOUNTING API (SINGLE CENTERPIECE TURRET ON CHUNKY LARGE ROCKS)
+# ==============================================================================
+
+func is_turret_protected() -> bool:
+	return _turret_protected
+
+
+func set_turret_protection(protected: bool) -> void:
+	if is_background_decor:
+		return
+	_turret_protected = protected
+	if _turret_protected:
+		set_deferred(&"collision_layer", 0)
+		set_deferred(&"collision_mask", 0)
+		if base_collision_shape != null:
+			base_collision_shape.set_deferred(&"disabled", true)
+		for col in _extra_colliders:
+			if is_instance_valid(col):
+				col.set_deferred(&"disabled", true)
+	else:
+		set_deferred(&"collision_layer", 2)
+		set_deferred(&"collision_mask", 2)
+		if base_collision_shape != null:
+			base_collision_shape.set_deferred(&"disabled", false)
+		for col in _extra_colliders:
+			if is_instance_valid(col):
+				col.set_deferred(&"disabled", false)
+
+
+func register_mounted_turret(turret: Node2D, chunk_id: int) -> void:
+	if turret == null:
+		return
+	_mounted_turrets.append({
+		"node": turret,
+		"chunk_id": chunk_id,
+	})
+	set_turret_protection(true)
+	if turret.has_signal(&"turret_destroyed"):
+		var cb := Callable(self, &"_on_mounted_turret_destroyed")
+		if not turret.is_connected(&"turret_destroyed", cb):
+			turret.connect(&"turret_destroyed", cb)
+
+
+func _on_mounted_turret_destroyed(turret: Node2D) -> void:
+	for i in range(_mounted_turrets.size() - 1, -1, -1):
+		var raw_t: Variant = _mounted_turrets[i].get("node")
+		if not is_instance_valid(raw_t) or raw_t == turret:
+			_mounted_turrets.remove_at(i)
+	if _mounted_turrets.is_empty():
+		set_turret_protection(false)
+
+
+## Scans _chunk_grid with a 2-pass Chamfer distance transform to find the single deepest
+## interior rock pixel. Returns {"valid": true, "local_pos": Vector2, "chunk_id": int,
+## "clearance_world": float} only if the asteroid has at least `min_pad_radius_world` px
+## of solid rock in all 4 directions around the anchor point.
+func find_single_turret_mount(min_pad_radius_world: float = 32.0) -> Dictionary:
+	if size_tier != SizeTier.LARGE or is_background_decor or inherited_from_parent:
+		return {"valid": false}
+
+	var n: int = _tex_size
+	if _chunk_grid.size() != n * n:
+		return {"valid": false}
+
+	var dist := PackedInt32Array()
+	dist.resize(n * n)
+
+	for y in range(n):
+		var row: int = y * n
+		for x in range(n):
+			var idx: int = row + x
+			if _chunk_grid[idx] < 0 or x == 0 or y == 0 or x == n - 1 or y == n - 1:
+				dist[idx] = 0
+			else:
+				dist[idx] = 1 + mini(dist[idx - 1], dist[idx - n])
+
+	var best_dist: int = 0
+	var best_x: int = -1
+	var best_y: int = -1
+	var center_f: float = float(n) * 0.5
+	var best_center_tiebreak: float = INF
+
+	for y in range(n - 2, 0, -1):
+		var row: int = y * n
+		for x in range(n - 2, 0, -1):
+			var idx: int = row + x
+			var d: int = dist[idx]
+			if d > 0:
+				d = mini(d, 1 + mini(dist[idx + 1], dist[idx + n]))
+				dist[idx] = d
+				var dx: float = float(x) - center_f
+				var dy: float = float(y) - center_f
+				var c_dist2: float = dx * dx + dy * dy
+				if d > best_dist or (d == best_dist and c_dist2 < best_center_tiebreak):
+					best_dist = d
+					best_x = x
+					best_y = y
+					best_center_tiebreak = c_dist2
+
+	var clearance_world: float = float(best_dist) * float(art_pixel_size)
+	if best_x < 0 or clearance_world < min_pad_radius_world:
+		return {
+			"valid": false,
+			"clearance_world": clearance_world,
+		}
+
+	var local_pos := Vector2(
+		(float(best_x) + 0.5) * float(art_pixel_size) - _half_size,
+		(float(best_y) + 0.5) * float(art_pixel_size) - _half_size
+	)
+	return {
+		"valid": true,
+		"local_pos": local_pos,
+		"chunk_id": _chunk_grid[best_y * n + best_x],
+		"clearance_world": clearance_world,
+	}
