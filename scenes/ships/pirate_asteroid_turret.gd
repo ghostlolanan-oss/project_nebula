@@ -4,6 +4,7 @@ extends StaticBody2D
 signal turret_destroyed(turret: Node2D)
 
 const DAMAGE_SHADER_PATH := "res://shaders/ship_damage_explosion.gdshader"
+const ENEMY_HP_BAR_SCRIPT := preload("res://scenes/ui/enemy_health_bar.gd")
 
 @export_group("Health & Combat")
 @export var max_hp: float = 95.0
@@ -21,6 +22,11 @@ const DAMAGE_SHADER_PATH := "res://shaders/ship_damage_explosion.gdshader"
 @export var base_debris_chunks: int = 5
 @export var gun_debris_chunks: int = 4
 @export var small_debris_count: int = 16
+@export var death_blast_radius: float = 88.0
+@export var death_explosion_duration: float = 0.74
+@export var death_spark_count: int = 24
+@export var death_light_energy: float = 4.2
+@export var death_shake_strength: float = 4.0
 
 @export_group("Visuals")
 @export var sprite_tint: Color = Color(1.22, 1.24, 1.28, 1.0)
@@ -49,6 +55,7 @@ var _base_damage_mat: ShaderMaterial = null
 var _gun_damage_mat: ShaderMaterial = null
 var _explosion_light: PointLight2D = null
 var _shattered: bool = false
+var _hp_bar: Node2D = null
 
 
 func _ready() -> void:
@@ -78,6 +85,7 @@ func _ready() -> void:
 		_gun_damage_mat = _create_damage_material(gun_sprite)
 		ShipWreckage.warm_up_sprite(gun_sprite)
 
+	_hp_bar = ENEMY_HP_BAR_SCRIPT.attach_to(self, self, max_hp, Vector2(0.0, -42.0), &"hull", true)
 	_acquire_player()
 
 
@@ -242,6 +250,8 @@ func take_damage(amount: float, _hit_global_pos: Vector2 = Vector2.ZERO) -> void
 		_base_damage_mat.set_shader_parameter(&"health_ratio", hp_ratio)
 	if _gun_damage_mat != null:
 		_gun_damage_mat.set_shader_parameter(&"health_ratio", hp_ratio)
+	if _hp_bar != null:
+		_hp_bar.call(&"set_health", current_hp, max_hp, true)
 
 	if current_hp <= 0.0:
 		destroy_turret()
@@ -259,6 +269,8 @@ func destroy_turret(instant: bool = false) -> void:
 	if is_destroyed:
 		return
 	is_destroyed = true
+	if _hp_bar != null:
+		_hp_bar.call(&"hide_bar")
 	_disable_hitboxes_safe()
 
 	if is_in_group(&"enemies"):
@@ -285,24 +297,7 @@ func destroy_turret(instant: bool = false) -> void:
 func _play_explosion_sequence() -> void:
 	if not is_instance_valid(self) or not is_inside_tree():
 		return
-
-	_spawn_explosion_light()
-
-	if _base_damage_mat != null or _gun_damage_mat != null:
-		var exp_seed: float = randf() * 99.0 + 1.0
-		if _base_damage_mat != null:
-			_base_damage_mat.set_shader_parameter(&"health_ratio", 0.0)
-			_base_damage_mat.set_shader_parameter(&"seed", exp_seed)
-		if _gun_damage_mat != null:
-			_gun_damage_mat.set_shader_parameter(&"health_ratio", 0.0)
-			_gun_damage_mat.set_shader_parameter(&"seed", exp_seed + 13.7)
-
-		var tw := create_tween().set_parallel(true)
-		tw.tween_method(_set_explosion_char, 0.25, 0.95, explosion_duration * 0.45)
-		tw.tween_method(_set_explosion_progress, 0.002, 1.0, explosion_duration).set_trans(Tween.TRANS_LINEAR)
-		tw.finished.connect(_shatter_and_free)
-	else:
-		_shatter_and_free()
+	_shatter_and_free()
 
 
 func _set_explosion_char(v: float) -> void:
@@ -346,6 +341,15 @@ func _shatter_and_free() -> void:
 		inherit_vel = (host_asteroid as RigidBody2D).linear_velocity
 
 	if fx_parent != null and is_instance_valid(fx_parent):
+		ShipWreckage.spawn_plasma_explosion(
+			fx_parent,
+			global_position,
+			death_blast_radius,
+			death_explosion_duration,
+			death_spark_count,
+			death_light_energy,
+			death_shake_strength
+		)
 		if gun_sprite != null and is_instance_valid(gun_sprite):
 			gun_sprite.frame = 0
 			ShipWreckage.spawn_wreckage(

@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scenes/test/resource_chunk_test.gd" id="1_rtest"]
+
+[node name="ResourceChunkTest" type="Node2D"]
+script = ExtResource("1_rtest")

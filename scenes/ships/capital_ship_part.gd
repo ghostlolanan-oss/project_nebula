@@ -7,6 +7,7 @@ signal part_destroyed(part: CapitalShipPart)
 signal hit_blocked_by_shield(part: CapitalShipPart)
 
 const DAMAGE_SHADER_PATH := "res://shaders/ship_damage_explosion.gdshader"
+const ENEMY_HP_BAR_SCRIPT := preload("res://scenes/ui/enemy_health_bar.gd")
 # Attached: Layer 2 (Player & Asteroid solid collision) + Layer 4 (PlayerProjectile hits)
 const LAYER_ATTACHED: int = 10
 const MASK_ATTACHED: int = 3
@@ -55,6 +56,12 @@ enum PartState {
 @export_range(4, 18, 1) var explosion_poof_count: int = 12
 @export var debris_chunk_count: int = 7
 @export var small_debris_count: int = 20
+## <= 0.0 auto-scales plasma blast radius from the part's sprite size (92..168 px)
+@export var death_blast_radius: float = 0.0
+@export var death_explosion_duration: float = 0.88
+@export var death_spark_count: int = 38
+@export var death_light_energy: float = 5.6
+@export var death_shake_strength: float = 7.0
 
 var state: PartState = PartState.ATTACHED
 var current_hp: float = 160.0
@@ -65,6 +72,7 @@ var is_destroyed: bool = false
 var _parent_ship: Node = null
 var _sprite: Sprite2D = null
 var _damage_mat: ShaderMaterial = null
+var _hp_bar: Node2D = null
 var _smoke_timer: float = 0.0
 var _base_modulate: Color = Color.WHITE
 var _hit_flash: float = 0.0
@@ -110,10 +118,41 @@ func _ready() -> void:
 		# Pre-warm RGBA cache + smoke/debris sheets so Stage 2 shatter causes zero micro-lag
 		ShipWreckage.warm_up_assets()
 		ShipWreckage.warm_up_sprite(_sprite)
+	_setup_hp_bar()
 
 
 func setup_part(owner_ship: Node) -> void:
 	_parent_ship = owner_ship
+	if _hp_bar != null and state == PartState.ATTACHED:
+		_hp_bar.call(&"set_style", _resolve_initial_bar_style())
+
+
+func _setup_hp_bar() -> void:
+	if _hp_bar != null:
+		return
+	var anchor: Node2D = get_node_or_null("CollisionShape2D") as Node2D
+	if anchor == null:
+		anchor = self
+	_hp_bar = ENEMY_HP_BAR_SCRIPT.attach_to(
+		self,
+		anchor,
+		stage_max_hp,
+		Vector2(0.0, -18.0),
+		_resolve_initial_bar_style(),
+		true
+	)
+
+
+func _is_shield_currently_protecting() -> bool:
+	return protected_by_shield and _parent_ship != null and is_instance_valid(_parent_ship) and _parent_ship.has_method(&"is_shield_intact") and bool(_parent_ship.call(&"is_shield_intact"))
+
+
+func _resolve_initial_bar_style() -> StringName:
+	if role == PartRole.SHIELD:
+		return &"shield"
+	if _is_shield_currently_protecting():
+		return &"shielded_hull"
+	return &"hull"
 
 
 func is_attached() -> bool:
@@ -164,6 +203,8 @@ func _process(delta: float) -> void:
 			_fire_light.energy = detached_fire_light_energy * flick
 
 	if not is_destroyed:
+		if _hp_bar != null and state == PartState.ATTACHED and protected_by_shield:
+			_hp_bar.call(&"set_style", &"shielded_hull" if _is_shield_currently_protecting() else &"hull")
 		var hp_ratio := clampf(current_hp / maxf(stage_max_hp, 1.0), 0.0, 1.0)
 		if is_detached:
 			_smoke_timer -= delta
@@ -229,6 +270,8 @@ func take_damage(amount: float, _hit_pos: Vector2 = Vector2.ZERO) -> void:
 		var shader_hp := minf(hp_ratio, 0.28) if (is_detached and _detached_hazard == "fire") else hp_ratio
 		_damage_mat.set_shader_parameter(&"health_ratio", shader_hp)
 
+	if _hp_bar != null:
+		_hp_bar.call(&"set_health", current_hp, stage_max_hp, true)
 	part_damaged.emit(self, current_hp, stage_max_hp)
 
 	if current_hp <= 0.0:
@@ -248,6 +291,8 @@ func flash_shield_deflect() -> void:
 	_hit_flash = 0.90
 	if _sprite != null and not is_destroyed:
 		_sprite.self_modulate = Color(1.5, 1.9, 2.1, 1.0)
+	if _hp_bar != null:
+		_hp_bar.call(&"trigger_deflect_flash")
 
 
 func disable_child_thrusters() -> void:
@@ -335,6 +380,9 @@ func detach_part(
 	_pending_reparent = true
 	call_deferred(&"_deferred_reparent_to_world")
 
+	if _hp_bar != null:
+		_hp_bar.call(&"set_style", &"detached")
+		_hp_bar.call(&"set_health", current_hp, stage_max_hp, false)
 	part_detached.emit(self)
 
 
@@ -454,6 +502,8 @@ func force_shatter_now() -> void:
 	is_destroyed = true
 	_autonomous_turrets_active = false
 	_disable_hitboxes()
+	if _hp_bar != null:
+		_hp_bar.call(&"hide_bar")
 	_spawn_wreckage_and_hide()
 
 
@@ -473,6 +523,8 @@ func _destroy_part() -> void:
 	is_destroyed = true
 	_autonomous_turrets_active = false
 	_disable_hitboxes()
+	if _hp_bar != null:
+		_hp_bar.call(&"hide_bar")
 
 	# Hide any rotating turret mounted directly on this destroyed part
 	for child in get_children():
@@ -482,42 +534,54 @@ func _destroy_part() -> void:
 	part_destroyed.emit(self)
 
 	if not detach_on_destroy:
+		_spawn_part_plasma_explosion()
 		visible = false
-		if get_parent() == get_tree().current_scene:
+		if get_tree() != null and get_parent() == get_tree().current_scene:
 			queue_free()
 		return
 
-	# Play Power-of-Ten cloud explosion on this part before shattering into Voronoi debris!
-	if _damage_mat != null:
-		_damage_mat.set_shader_parameter(&"seed", randf() * 99.0 + 1.0)
-		var tw := create_tween().set_parallel(true)
-		tw.tween_method(
-			func(v: float) -> void:
-				if is_instance_valid(_damage_mat):
-					_damage_mat.set_shader_parameter(&"char_amount", v),
-			maxf(detached_char_amount, 0.30), 0.95, explosion_duration * 0.45
-		)
-		tw.tween_method(
-			func(v: float) -> void:
-				if is_instance_valid(_damage_mat):
-					_damage_mat.set_shader_parameter(&"explosion_progress", v),
-			0.002, 1.0, explosion_duration
-		).set_trans(Tween.TRANS_LINEAR)
-		tw.finished.connect(func() -> void:
-			if is_instance_valid(self):
-				_spawn_wreckage_and_hide()
-		)
-	else:
-		_spawn_wreckage_and_hide()
+	_spawn_wreckage_and_hide()
+
+
+func _compute_part_blast_radius() -> float:
+	if death_blast_radius > 0.0:
+		return death_blast_radius
+	if _sprite != null and _sprite.texture != null:
+		var tex: Texture2D = _sprite.texture
+		if tex is CanvasTexture and (tex as CanvasTexture).diffuse_texture != null:
+			tex = (tex as CanvasTexture).diffuse_texture
+		var fw: float = float(tex.get_width()) / float(maxi(_sprite.hframes, 1)) * absf(_sprite.global_scale.x)
+		var fh: float = float(tex.get_height()) / float(maxi(_sprite.vframes, 1)) * absf(_sprite.global_scale.y)
+		var diag_r: float = maxf(fw, fh) * 0.78
+		return clampf(diag_r, 92.0, 168.0)
+	return 128.0
+
+
+func _spawn_part_plasma_explosion() -> void:
+	var fx_parent: Node = get_tree().current_scene if get_tree() != null else null
+	if fx_parent == null:
+		return
+	var blast_pos: Vector2 = _sprite.global_position if _sprite != null else global_position
+	ShipWreckage.spawn_plasma_explosion(
+		fx_parent,
+		blast_pos,
+		_compute_part_blast_radius(),
+		death_explosion_duration,
+		death_spark_count,
+		death_light_energy,
+		death_shake_strength
+	)
 
 
 func _spawn_wreckage_and_hide() -> void:
-	if _sprite != null and get_tree().current_scene != null:
+	_spawn_part_plasma_explosion()
+	var fx_parent: Node = get_tree().current_scene if get_tree() != null else null
+	if _sprite != null and fx_parent != null:
 		var base_vel := _detach_velocity
 		if not is_detached and _parent_ship is CharacterBody2D:
 			base_vel = (_parent_ship as CharacterBody2D).velocity
 		ShipWreckage.spawn_wreckage(
-			get_tree().current_scene,
+			fx_parent,
 			_sprite,
 			_sprite.global_position,
 			_sprite.global_rotation,

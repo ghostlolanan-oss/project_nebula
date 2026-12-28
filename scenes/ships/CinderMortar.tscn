@@ -1,0 +1,84 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scenes/ships/dogfighter.gd" id="1_df"]
+[ext_resource type="PackedScene" path="res://scenes/weapons/PlasmaNukeProjectile.tscn" id="2_proj"]
+[ext_resource type="Texture2D" path="res://assets/Enemies/enemy_cinder_mortar_64x64_strafe_sheet_576x64.png" id="3_diff"]
+[ext_resource type="Texture2D" path="res://assets/Enemies/enemy_cinder_mortar_64x64_strafe_normal_576x64.png" id="4_norm"]
+[ext_resource type="Script" path="res://scenes/ships/ship_thruster.gd" id="5_thr"]
+
+[sub_resource type="CanvasTexture" id="CanvasTexture_cm"]
+diffuse_texture = ExtResource("3_diff")
+normal_texture = ExtResource("4_norm")
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_cm"]
+radius = 26.0
+
+[node name="CinderMortar" type="CharacterBody2D"]
+collision_layer = 8
+collision_mask = 0
+script = ExtResource("1_df")
+projectile_scene = ExtResource("2_proj")
+max_health = 125.0
+max_speed = 340.0
+attack_speed = 325.0
+fly_past_speed = 345.0
+loop_speed = 275.0
+sync_speed_to_player = true
+player_speed_multiplier = 0.68
+lateral_grip = 5.4
+turn_speed = 2.35
+loop_turn_speed = 0.93
+detection_range = 18000.0
+intercept_distance = 191.0
+breakaway_distance = 867.0
+fly_past_max_time = 2.7
+loop_min_sweep_deg = 140.0
+reengage_angle_deg = 24.0
+pass_side_clearance = 58.0
+fire_range = 920.0
+aim_tolerance_deg = 14.0
+lead_prediction_factor = 0.34
+projectile_speed_for_lead = 410.0
+fire_cooldown = 0.78
+burst_count = 1
+burst_interval = 0.12
+one_burst_per_attack_run = true
+volleys_per_attack_run = 2
+fire_paired_muzzles = false
+weapon_mode = 3
+enemy_weapon_hit_mask = 3
+aoe_projectile_speed = 410.0
+aoe_blast_radius = 96.0
+aoe_center_damage = 22.0
+aoe_edge_damage_ratio = 0.45
+aoe_blast_knockback = 200.0
+aoe_explosion_duration = 0.72
+aoe_min_range = 210.0
+aoe_max_range = 660.0
+debris_chunk_count = 7
+small_debris_count = 22
+
+[node name="Sprite2D" type="Sprite2D" parent="."]
+texture_filter = 1
+light_mask = 2
+scale = Vector2(1.2, 1.2)
+texture = SubResource("CanvasTexture_cm")
+hframes = 9
+frame = 4
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_cm")
+
+[node name="MuzzleLeft" type="Marker2D" parent="."]
+position = Vector2(-10, -23)
+
+[node name="MuzzleRight" type="Marker2D" parent="."]
+position = Vector2(10, -23)
+
+[node name="ThrusterCenter" type="Node2D" parent="."]
+position = Vector2(0, 27)
+script = ExtResource("5_thr")
+nozzle_width = 7.5
+flame_width = 13.0
+flame_length = 32.0
+particle_count = 16

@@ -60,6 +60,13 @@ const PirateTurretClusterScript = preload("res://scenes/asteroids/pirate_turret_
 @export var pirate_turret_clusters_per_planet: int = 2
 @export var pirate_cluster_orbit_gap: float = 340.0
 
+const PIRATE_OUTPOST_SCENE_PATH := "res://scenes/stations/PirateOutpostStation.tscn"
+
+@export_group("Pirate Outpost Stations")
+@export var pirate_outpost_scene: PackedScene = null
+@export var spawn_pirate_outpost_in_start_sector: bool = true
+@export var pirate_outpost_visual_radius: float = 360.0
+
 @export_group("Galaxy Generation")
 @export var universe_seed: int = 98765
 @export var galaxy_system_count: int = 80
@@ -151,6 +158,8 @@ var system_cache: Dictionary = {}
 var system_roots: Dictionary = {}
 var live_bodies: Dictionary = {}
 var live_clusters: Dictionary = {}
+var live_outposts: Dictionary = {}                 # system_seed -> { outpost_id: Node2D }
+var pirate_outposts_data: Dictionary = {}          # system_seed -> Array[Dictionary]
 var system_clusters_state: Dictionary = {}      # system_seed -> Array[Dictionary] (active clusters)
 var lingering_bg_clusters: Array[Dictionary] = [] # depleted clusters kept alive until player flies away
 var _cluster_respawn_queue: Array[Dictionary] = []
@@ -185,6 +194,7 @@ func _ready() -> void:
 	_setup_star_light()
 	_setup_atmosphere_wash()
 	_resolve_asteroid_cluster_scene()
+	_resolve_pirate_outpost_scene()
 	_update_streaming()
 	_update_background_host_stars()
 	_setup_raider_spawner()
@@ -403,6 +413,12 @@ func get_system_map_data(sector_record: Dictionary) -> Dictionary:
 	return _get_system_data(sector_record)
 
 
+func get_system_pirate_outposts(system_seed: int) -> Array:
+	if pirate_outposts_data.has(system_seed):
+		return pirate_outposts_data[system_seed] as Array
+	return []
+
+
 func _mark_nearby_systems_discovered() -> void:
 	if player_ship == null or galaxy_data.is_empty():
 		return
@@ -501,6 +517,8 @@ func _find_start_position() -> Vector2:
 			var planet: Dictionary = bodies[home_idx]
 			planet["is_populated_homeworld"] = true
 			var planet_pos := positions[home_idx]
+			if spawn_pirate_outpost_in_start_sector:
+				_plan_start_sector_pirate_outpost(record, data, positions, home_idx)
 			if spawn_test_pirate_turret_clusters and max_test_pirate_planets_in_start_system > 0:
 				var uninhabited_candidates: Array[Dictionary] = []
 				for bi in range(1, bodies.size()):
@@ -644,7 +662,7 @@ func _trim_system_cache() -> void:
 	for cached_seed in system_cache.keys():
 		if system_cache.size() <= system_cache_limit:
 			break
-		if not live_bodies.has(cached_seed) and not live_clusters.has(cached_seed):
+		if not live_bodies.has(cached_seed) and not live_clusters.has(cached_seed) and not live_outposts.has(cached_seed) and not pirate_outposts_data.has(cached_seed):
 			system_cache.erase(cached_seed)
 
 
@@ -673,7 +691,7 @@ func _update_streaming() -> void:
 		var sys_pos: Vector2 = record["world_pos"]
 		var sys_unload_limit := _get_sector_outer_radius(record) + unload_radius
 		if player_pos.distance_squared_to(sys_pos) > sys_unload_limit * sys_unload_limit:
-			if live_bodies.has(system_seed) or live_clusters.has(system_seed) or _has_lingering_bg_in_system(system_seed):
+			if live_bodies.has(system_seed) or live_clusters.has(system_seed) or live_outposts.has(system_seed) or _has_lingering_bg_in_system(system_seed):
 				_release_system(system_seed)
 			continue
 
@@ -712,6 +730,22 @@ func _update_streaming() -> void:
 			elif c_live and c_dist >= unload_radius:
 				_despawn_asteroid_cluster(system_seed, c_id)
 
+		if pirate_outposts_data.has(system_seed):
+			var outpost_load_radius: float = maxf(load_radius, 6500.0)
+			var outpost_unload_radius: float = maxf(unload_radius, 7600.0)
+			var outposts: Array = pirate_outposts_data[system_seed] as Array
+			for outpost_var: Variant in outposts:
+				var outpost_data: Dictionary = outpost_var as Dictionary
+				var o_id: int = int(outpost_data.get("id", 0))
+				var o_radius: float = float(outpost_data.get("radius", pirate_outpost_visual_radius))
+				var o_dist: float = player_pos.distance_to(sys_pos + (outpost_data["pos"] as Vector2)) - o_radius
+				var o_live: bool = live_outposts.has(system_seed) and (live_outposts[system_seed] as Dictionary).has(o_id)
+
+				if not o_live and o_dist <= outpost_load_radius:
+					_spawn_pirate_outpost(record, outpost_data)
+				elif o_live and o_dist >= outpost_unload_radius:
+					_despawn_pirate_outpost(system_seed, o_id)
+
 	# Despawn depleted clusters' background asteroids ONLY when the player is far enough away
 	for i in range(lingering_bg_clusters.size() - 1, -1, -1):
 		var entry: Dictionary = lingering_bg_clusters[i]
@@ -746,6 +780,7 @@ func _get_system_root(record: Dictionary) -> Node2D:
 	system_roots[system_seed] = root
 	live_bodies[system_seed] = {}
 	live_clusters[system_seed] = {}
+	live_outposts[system_seed] = {}
 
 	return root
 
@@ -1073,8 +1108,9 @@ func _despawn_body(system_seed: int, index: int) -> void:
 func _check_release_empty_system(system_seed: int) -> void:
 	var no_bodies: bool = not live_bodies.has(system_seed) or (live_bodies[system_seed] as Dictionary).is_empty()
 	var no_clusters: bool = not live_clusters.has(system_seed) or (live_clusters[system_seed] as Dictionary).is_empty()
+	var no_outposts: bool = not live_outposts.has(system_seed) or (live_outposts[system_seed] as Dictionary).is_empty()
 	var no_lingering: bool = not _has_lingering_bg_in_system(system_seed)
-	if no_bodies and no_clusters and no_lingering:
+	if no_bodies and no_clusters and no_outposts and no_lingering:
 		_release_system(system_seed)
 
 
@@ -1084,6 +1120,7 @@ func _release_system(system_seed: int) -> void:
 		system_roots.erase(system_seed)
 	live_bodies.erase(system_seed)
 	live_clusters.erase(system_seed)
+	live_outposts.erase(system_seed)
 	for i in range(lingering_bg_clusters.size() - 1, -1, -1):
 		if int(lingering_bg_clusters[i]["system_seed"]) == system_seed:
 			lingering_bg_clusters.remove_at(i)
@@ -1212,6 +1249,19 @@ func get_radar_data(
 				"has_ring": false,
 				"color": UniverseGenerator.COLOR_ASTEROID_CLUSTER,
 			})
+
+		var outpost_sys_seed: int = int(record["system_seed"])
+		if pirate_outposts_data.has(outpost_sys_seed):
+			for outpost_var: Variant in (pirate_outposts_data[outpost_sys_seed] as Array):
+				var outpost_data: Dictionary = outpost_var as Dictionary
+				contacts.append({
+					"pos": sys_pos + (outpost_data["pos"] as Vector2),
+					"kind": "pirate_outpost",
+					"type": "pirate_outpost",
+					"has_ring": false,
+					"color": Color("#ff2a3c"),
+					"system_seed": outpost_sys_seed,
+				})
 
 	return {
 		"contacts": contacts,
@@ -1526,3 +1576,209 @@ func _get_player_ship() -> Node2D:
 	if player != null:
 		return player
 	return get_tree().get_first_node_in_group("player") as Node2D
+# --------------------------------------------------
+# PIRATE OUTPOST SPACE STATIONS (VOID ZONE SPAWNING)
+# --------------------------------------------------
+
+func _resolve_pirate_outpost_scene() -> void:
+	if pirate_outpost_scene != null:
+		return
+	if ResourceLoader.exists(PIRATE_OUTPOST_SCENE_PATH):
+		pirate_outpost_scene = load(PIRATE_OUTPOST_SCENE_PATH) as PackedScene
+	else:
+		push_warning("space_world: PirateOutpostStation.tscn not found at " + PIRATE_OUTPOST_SCENE_PATH)
+
+
+func _plan_start_sector_pirate_outpost(
+	record: Dictionary,
+	data: Dictionary,
+	positions: PackedVector2Array,
+	home_idx: int
+) -> void:
+	var system_seed: int = int(record["system_seed"])
+	if pirate_outposts_data.has(system_seed) and not (pirate_outposts_data[system_seed] as Array).is_empty():
+		return
+
+	var sys_pos: Vector2 = record["world_pos"] as Vector2
+	var local_poly: PackedVector2Array = _get_local_sector_polygon(record)
+	var zones_dict: Dictionary = data.get("zones", {}) as Dictionary
+	var void_start: float = float(zones_dict.get("void_start", UniverseGenerator.ZONE_VOID_MIN))
+	var bodies: Array = data.get("bodies", []) as Array
+	var active_clusters: Array = _get_active_system_clusters(record)
+
+	var home_pos: Vector2 = positions[home_idx] if home_idx >= 0 and home_idx < positions.size() else Vector2(9000.0, 0.0)
+	var home_ang: float = home_pos.angle() if home_pos.length_squared() > 1.0 else 0.0
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([system_seed, "pirate_outpost_start_void", 1])
+
+	var chosen_pos: Vector2 = Vector2.ZERO
+	var found: bool = false
+
+	# Pass 1: Prefer Inner Void on the same sector half as the populated homeworld (within +/-18..62 deg)
+	# so the red skull appears cleanly inside the 4X minimap right on spawn while remaining strictly in the Void!
+	for _attempt: int in range(90):
+		var side_sign: float = -1.0 if rng.randf() < 0.5 else 1.0
+		var ang: float = home_ang + side_sign * deg_to_rad(rng.randf_range(18.0, 62.0))
+		var dir: Vector2 = Vector2.from_angle(ang)
+		var wall_r: float = _ray_local_polygon_distance(dir, local_poly, 27500.0)
+		var r_min: float = void_start + 1200.0
+		var r_max: float = minf(wall_r - 2200.0, void_start + 5200.0)
+		if r_max <= r_min + 200.0:
+			continue
+		var cand: Vector2 = dir * rng.randf_range(r_min, r_max)
+		if _is_valid_pirate_outpost_pos(cand, void_start, bodies, positions, active_clusters, local_poly, 1600.0):
+			chosen_pos = cand
+			found = true
+			break
+
+	# Pass 2: Broad fallback anywhere in the sector's Void Zone
+	if not found:
+		for _attempt: int in range(140):
+			var ang: float = rng.randf() * TAU
+			var dir: Vector2 = Vector2.from_angle(ang)
+			var wall_r: float = _ray_local_polygon_distance(dir, local_poly, 27500.0)
+			var r_min: float = void_start + 1100.0
+			var r_max: float = wall_r - 2000.0
+			if r_max <= r_min + 200.0:
+				continue
+			var cand: Vector2 = dir * rng.randf_range(r_min, r_max)
+			if _is_valid_pirate_outpost_pos(cand, void_start, bodies, positions, active_clusters, local_poly, 1100.0):
+				chosen_pos = cand
+				found = true
+				break
+
+	# Guaranteed fallback inside the Void Zone along an offset ray from the homeworld
+	if not found:
+		var fb_dir: Vector2 = Vector2.from_angle(home_ang + 0.55)
+		var fb_wall: float = _ray_local_polygon_distance(fb_dir, local_poly, 25000.0)
+		var fb_r: float = clampf(void_start + 1800.0, void_start + 900.0, maxf(fb_wall - 1800.0, void_start + 900.0))
+		chosen_pos = fb_dir * fb_r
+
+	pirate_outposts_data[system_seed] = [{
+		"id": 1,
+		"name": "Pirate Outpost",
+		"pos": chosen_pos,
+		"world_pos": sys_pos + chosen_pos,
+		"radius": pirate_outpost_visual_radius,
+		"zone": "void",
+	}]
+
+	print(
+		"[PirateOutpost] Planned in start sector void (seed=%d) local=%s dist_from_star=%.0f (void_start=%.0f)" % [
+			system_seed,
+			str(chosen_pos.round()),
+			chosen_pos.length(),
+			void_start,
+		]
+	)
+
+
+func _ray_local_polygon_distance(dir: Vector2, local_poly: PackedVector2Array, fallback_r: float = 27500.0) -> float:
+	var n: int = local_poly.size()
+	if n < 3 or dir.length_squared() < 0.0001:
+		return fallback_r
+	var best_t: float = INF
+	for i: int in range(n):
+		var a: Vector2 = local_poly[i]
+		var b: Vector2 = local_poly[(i + 1) % n]
+		var e: Vector2 = b - a
+		var denom: float = dir.cross(e)
+		if absf(denom) < 0.00001:
+			continue
+		var t: float = a.cross(e) / denom
+		var u: float = a.cross(dir) / denom
+		if t > 0.0 and u >= -0.0001 and u <= 1.0001 and t < best_t:
+			best_t = t
+	return best_t if best_t < INF else fallback_r
+
+
+func _is_point_inside_local_polygon(pt: Vector2, local_poly: PackedVector2Array, margin: float) -> bool:
+	var n: int = local_poly.size()
+	if n < 3:
+		return true
+	if not Geometry2D.is_point_in_polygon(pt, local_poly):
+		return false
+	for i: int in range(n):
+		var a: Vector2 = local_poly[i]
+		var b: Vector2 = local_poly[(i + 1) % n]
+		var closest: Vector2 = Geometry2D.get_closest_point_to_segment(pt, a, b)
+		if pt.distance_to(closest) < margin:
+			return false
+	return true
+
+
+func _is_valid_pirate_outpost_pos(
+	cand: Vector2,
+	void_start: float,
+	bodies: Array,
+	positions: PackedVector2Array,
+	clusters: Array,
+	local_poly: PackedVector2Array,
+	min_cluster_sep: float
+) -> bool:
+	if cand.length() < void_start + 900.0:
+		return false
+	if not _is_point_inside_local_polygon(cand, local_poly, 1800.0):
+		return false
+
+	for b_var: Variant in bodies:
+		var b: Dictionary = b_var as Dictionary
+		if str(b.get("class", "")) == "star":
+			continue
+		var b_idx: int = int(b.get("index", -1))
+		if b_idx < 0 or b_idx >= positions.size():
+			continue
+		var b_pos: Vector2 = positions[b_idx]
+		var b_rad: float = float(b.get("size_px", 560.0)) * 0.5
+		if cand.distance_to(b_pos) < b_rad + 2200.0:
+			return false
+
+	for c_var: Variant in clusters:
+		var c: Dictionary = c_var as Dictionary
+		var c_pos: Vector2 = c["pos"] as Vector2
+		var c_rad: float = float(c.get("radius", 750.0))
+		if cand.distance_to(c_pos) < c_rad + min_cluster_sep:
+			return false
+
+	return true
+
+
+func _spawn_pirate_outpost(record: Dictionary, outpost_data: Dictionary) -> void:
+	_resolve_pirate_outpost_scene()
+	if pirate_outpost_scene == null:
+		return
+
+	var system_seed: int = int(record["system_seed"])
+	var root: Node2D = _get_system_root(record)
+	if not live_outposts.has(system_seed):
+		live_outposts[system_seed] = {}
+
+	var o_id: int = int(outpost_data.get("id", 0))
+	if (live_outposts[system_seed] as Dictionary).has(o_id):
+		return
+
+	var inst := pirate_outpost_scene.instantiate() as Node2D
+	if inst == null:
+		return
+
+	inst.name = "PirateOutpost_%d" % o_id
+	inst.position = outpost_data["pos"] as Vector2
+	inst.z_index = 2
+	root.add_child(inst)
+	if inst.has_method(&"update_star_light"):
+		inst.call(&"update_star_light", record["world_pos"] as Vector2)
+
+	(live_outposts[system_seed] as Dictionary)[o_id] = inst
+
+
+func _despawn_pirate_outpost(system_seed: int, o_id: int) -> void:
+	if not live_outposts.has(system_seed):
+		return
+	var entries: Dictionary = live_outposts[system_seed] as Dictionary
+	if entries.has(o_id):
+		var node := entries[o_id] as Node2D
+		if node != null and is_instance_valid(node):
+			node.queue_free()
+		entries.erase(o_id)
+	_check_release_empty_system(system_seed)

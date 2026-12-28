@@ -1,0 +1,86 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scenes/stations/pirate_outpost_station.gd" id="1_stn"]
+[ext_resource type="Shader" path="res://shaders/orbital_station_25d.gdshader" id="2_sh"]
+[ext_resource type="Texture2D" path="res://assets/pirate_outpost/pirate_outpost_base_albedo.png" id="3_balb"]
+[ext_resource type="Texture2D" path="res://assets/pirate_outpost/pirate_outpost_base_normal.png" id="4_bnrm"]
+[ext_resource type="Texture2D" path="res://assets/pirate_outpost/pirate_outpost_base_height_rim.png" id="5_bhr"]
+[ext_resource type="Texture2D" path="res://assets/pirate_outpost/pirate_outpost_turret_ring_albedo.png" id="6_talb"]
+[ext_resource type="Texture2D" path="res://assets/pirate_outpost/pirate_outpost_turret_ring_normal.png" id="7_tnrm"]
+[ext_resource type="Texture2D" path="res://assets/pirate_outpost/pirate_outpost_turret_ring_height_rim.png" id="8_thr"]
+[ext_resource type="Texture2D" path="res://assets/pirate_outpost/pirate_outpost_radar_albedo.png" id="9_ralb"]
+[ext_resource type="Texture2D" path="res://assets/pirate_outpost/pirate_outpost_radar_normal.png" id="10_rnrm"]
+[ext_resource type="Texture2D" path="res://assets/pirate_outpost/pirate_outpost_radar_height_rim.png" id="11_rhr"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_base"]
+shader = ExtResource("2_sh")
+shader_parameter/normal_sheet = ExtResource("4_bnrm")
+shader_parameter/height_rim_sheet = ExtResource("5_bhr")
+shader_parameter/star_light_dir = Vector2(-0.707, -0.707)
+shader_parameter/star_color = Color(1, 0.93, 0.82, 1)
+shader_parameter/rim_color = Color(0.55, 0.8, 0.92, 1)
+shader_parameter/light_elevation = 0.45
+shader_parameter/ambient_strength = 0.42
+shader_parameter/rim_strength = 0.78
+shader_parameter/emissive_boost = 1.25
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_turret_ring"]
+shader = ExtResource("2_sh")
+shader_parameter/normal_sheet = ExtResource("7_tnrm")
+shader_parameter/height_rim_sheet = ExtResource("8_thr")
+shader_parameter/star_light_dir = Vector2(-0.707, -0.707)
+shader_parameter/star_color = Color(1, 0.93, 0.82, 1)
+shader_parameter/rim_color = Color(0.55, 0.8, 0.92, 1)
+shader_parameter/light_elevation = 0.45
+shader_parameter/ambient_strength = 0.42
+shader_parameter/rim_strength = 0.78
+shader_parameter/emissive_boost = 1.25
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_radar"]
+shader = ExtResource("2_sh")
+shader_parameter/normal_sheet = ExtResource("10_rnrm")
+shader_parameter/height_rim_sheet = ExtResource("11_rhr")
+shader_parameter/star_light_dir = Vector2(-0.707, -0.707)
+shader_parameter/star_color = Color(1, 0.93, 0.82, 1)
+shader_parameter/rim_color = Color(0.55, 0.8, 0.92, 1)
+shader_parameter/light_elevation = 0.45
+shader_parameter/ambient_strength = 0.42
+shader_parameter/rim_strength = 0.78
+shader_parameter/emissive_boost = 1.25
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_core"]
+radius = 136.0
+
+[node name="PirateOutpostStation" type="StaticBody2D"]
+z_index = 2
+collision_layer = 2
+collision_mask = 0
+script = ExtResource("1_stn")
+
+[node name="UnderHullTurretLayer" type="Node2D" parent="."]
+z_index = -1
+
+[node name="BaseSprite" type="Sprite2D" parent="."]
+texture_filter = 1
+material = SubResource("ShaderMaterial_base")
+scale = Vector2(1.6, 1.6)
+texture = ExtResource("3_balb")
+
+[node name="TurretRingSprite" type="Sprite2D" parent="."]
+position = Vector2(0, -3.2)
+z_index = 1
+texture_filter = 1
+material = SubResource("ShaderMaterial_turret_ring")
+scale = Vector2(1.6, 1.6)
+texture = ExtResource("6_talb")
+
+[node name="RadarSprite" type="Sprite2D" parent="."]
+position = Vector2(0, -3.2)
+z_index = 3
+texture_filter = 1
+material = SubResource("ShaderMaterial_radar")
+scale = Vector2(1.6, 1.6)
+texture = ExtResource("9_ralb")
+
+[node name="CoreHullCollision" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_core")

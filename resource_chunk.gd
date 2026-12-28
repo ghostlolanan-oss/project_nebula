@@ -12,6 +12,16 @@ const SHAPE_INDEX := {
 	&"hydro": 4,
 	&"nevun": 5,
 	&"aurum": 6,
+	&"lithium": 7,
+	&"nitrogen": 8,
+	&"cuprum": 9,
+	&"copper": 9,
+	&"cyalite": 10,
+	&"xenon": 11,
+	&"iridium": 12,
+	&"titanium": 13,
+	&"ad": 14,
+	&"uranium": 15,
 }
 
 @export var resource_type: StringName = &"ferrum"

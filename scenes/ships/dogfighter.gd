@@ -4,8 +4,10 @@ extends CharacterBody2D
 signal destroyed(enemy: Dogfighter)
 
 const DAMAGE_SHADER_PATH := "res://shaders/ship_damage_explosion.gdshader"
+const ENEMY_HP_BAR_SCRIPT := preload("res://scenes/ui/enemy_health_bar.gd")
 
 enum AIState { IDLE, ATTACK_RUN, FLY_PAST, LOOP_AROUND, DYING }
+enum WeaponMode { STRAIGHT_BURST, RAIL_LASER_BEAM, PLASMA_LASER_BEAM, AOE_CANNON }
 
 @export var projectile_scene: PackedScene
 @export var max_health: float = 80.0
@@ -53,10 +55,34 @@ enum AIState { IDLE, ATTACK_RUN, FLY_PAST, LOOP_AROUND, DYING }
 @export var fire_cooldown: float = 0.85
 @export_range(1, 6, 1) var burst_count: int = 3
 @export_range(0.05, 0.5, 0.01) var burst_interval: float = 0.11
-## Limit each attack pass to a single 3-pulse burst while targeted on the player
+## Limit each attack pass to `volleys_per_attack_run` volleys while targeted on the player
 @export var one_burst_per_attack_run: bool = true
+@export_range(1, 4, 1) var volleys_per_attack_run: int = 1
 ## True = fire all wing muzzles simultaneously; False = alternate left/right muzzles
 @export var fire_paired_muzzles: bool = false
+@export var weapon_mode: WeaponMode = WeaponMode.STRAIGHT_BURST
+## Physics mask hit by enemy beam & AoE weapons (3 = Layer 1 Player + Layer 2 Asteroid)
+@export_flags_2d_physics var enemy_weapon_hit_mask: int = 3
+
+@export_group("Laser Beam Weapons (Laser Variants)")
+@export var beam_scene: PackedScene
+@export var beam_charge_duration: float = 0.48
+@export var beam_fire_duration: float = 0.28
+@export var beam_cooldown_duration: float = 0.18
+@export var beam_damage_per_tick: float = 6.5
+@export var beam_half_width: float = 6.0
+@export var beam_max_length: float = 1050.0
+@export_range(0.45, 1.0, 0.05) var beam_charge_speed_mult: float = 0.72
+
+@export_group("AoE Cannon Weapons (Bomber Variants)")
+@export var aoe_projectile_speed: float = 450.0
+@export var aoe_blast_radius: float = 98.0
+@export var aoe_center_damage: float = 20.0
+@export var aoe_edge_damage_ratio: float = 0.45
+@export var aoe_blast_knockback: float = 200.0
+@export var aoe_explosion_duration: float = 0.72
+@export var aoe_min_range: float = 220.0
+@export var aoe_max_range: float = 680.0
 
 @export_group("Crimson Thrusters")
 @export var tint_thrusters_red: bool = true
@@ -85,6 +111,13 @@ enum AIState { IDLE, ATTACK_RUN, FLY_PAST, LOOP_AROUND, DYING }
 @export var debris_chunk_count: int = 5
 @export var small_debris_count: int = 16
 
+@export_group("Plasma Death Explosion")
+@export var death_blast_radius: float = 96.0
+@export var death_explosion_duration: float = 0.78
+@export var death_spark_count: int = 28
+@export var death_light_energy: float = 4.6
+@export var death_shake_strength: float = 4.5
+
 @onready var sprite: Sprite2D = $Sprite2D
 
 var health: float
@@ -98,6 +131,11 @@ var _fire_timer: float = 0.0
 var _burst_remaining: int = 0
 var _burst_timer: float = 0.0
 var _burst_started_this_run: bool = false
+var _volleys_fired_this_run: int = 0
+var _mounted_beam: Node2D = null
+var _was_beam_busy: bool = false
+var _beam_trajectory_locked: bool = false
+var _locked_beam_rotation: float = 0.0
 
 var _loop_side: float = 1.0
 var _pass_heading: Vector2 = Vector2.UP
@@ -106,6 +144,7 @@ var _loop_angle_accum: float = 0.0
 var _bank_amount: float = 0.0
 
 var _damage_mat: ShaderMaterial = null
+var _hp_bar: Node2D = null
 var _is_dying: bool = false
 var _death_phase: String = ""
 var _locked_velocity: Vector2 = Vector2.ZERO
@@ -127,7 +166,9 @@ func _ready() -> void:
 	add_to_group("enemies")
 	_loop_side = 1.0 if randf() > 0.5 else -1.0
 	_collect_muzzles()
+	_setup_mounted_beam()
 	_setup_damage_shader()
+	_hp_bar = ENEMY_HP_BAR_SCRIPT.attach_to(self, self, max_health, Vector2(0.0, -44.0), &"hull", true)
 	if tint_thrusters_red:
 		call_deferred(&"_apply_red_thruster_palette")
 	_find_player()
@@ -227,7 +268,15 @@ func _physics_process(delta: float) -> void:
 		_advance_non_colliding(delta)
 		return
 
-	_fire_timer = maxf(_fire_timer - delta, 0.0)
+	var beam_busy_now: bool = _is_beam_busy()
+	if _was_beam_busy and not beam_busy_now:
+		_fire_timer = fire_cooldown
+		_beam_trajectory_locked = false
+	elif not beam_busy_now:
+		_beam_trajectory_locked = false
+	_was_beam_busy = beam_busy_now
+	if not beam_busy_now:
+		_fire_timer = maxf(_fire_timer - delta, 0.0)
 	_state_timer += delta
 
 	var hp_ratio := clampf(health / maxf(max_health, 1.0), 0.0, 1.0)
@@ -251,6 +300,7 @@ func _physics_process(delta: float) -> void:
 				state = AIState.ATTACK_RUN
 				_state_timer = 0.0
 				_burst_started_this_run = false
+				_volleys_fired_this_run = 0
 				_burst_remaining = 0
 			desired_speed = 0.0
 
@@ -264,17 +314,28 @@ func _physics_process(delta: float) -> void:
 					var side_perp := Vector2(-dir_to_target.y, dir_to_target.x) * _loop_side
 					aim_pos += side_perp * pass_side_clearance
 
-				var steer_dir := ((aim_pos - global_position).normalized() + sep_steer * 0.45).normalized()
-				var target_rot := steer_dir.angle() + PI * 0.5
-				var angle_diff := angle_difference(rotation, target_rot)
-				turn_delta = clampf(angle_diff, -turn_speed * delta, turn_speed * delta)
-				rotation += turn_delta
-				desired_speed = attack_speed
+				if _beam_trajectory_locked:
+					rotation = _locked_beam_rotation
+					turn_delta = 0.0
+				else:
+					var steer_dir := ((aim_pos - global_position).normalized() + sep_steer * 0.45).normalized()
+					var target_rot := steer_dir.angle() + PI * 0.5
+					var angle_diff := angle_difference(rotation, target_rot)
+					turn_delta = clampf(angle_diff, -turn_speed * delta, turn_speed * delta)
+					rotation += turn_delta
+				desired_speed = attack_speed * beam_charge_speed_mult if beam_busy_now else attack_speed
 
-				# Straight dogfighter burst: fire a single 3-pulse burst only when targeted on player
-				var can_start_burst := (not one_burst_per_attack_run) or (not _burst_started_this_run)
-				if can_start_burst and _is_targeted_on_player(dist, dir_to_target):
-					if _burst_remaining <= 0 and _fire_timer <= 0.0:
+				# Fire up to `volleys_per_attack_run` volleys per loop while targeted on player
+				var max_volleys: int = maxi(volleys_per_attack_run, 1)
+				var can_start_volley: bool = (not one_burst_per_attack_run) or (_volleys_fired_this_run < max_volleys)
+				if can_start_volley and _is_targeted_on_player(dist, dir_to_target):
+					if _is_beam_weapon():
+						if not beam_busy_now and _fire_timer <= 0.0:
+							_volleys_fired_this_run += 1
+							_burst_started_this_run = true
+							_trigger_mounted_beam()
+					elif _burst_remaining <= 0 and _fire_timer <= 0.0:
+						_volleys_fired_this_run += 1
 						_burst_started_this_run = true
 						_burst_remaining = maxi(burst_count, 1)
 						_burst_timer = 0.0
@@ -287,15 +348,21 @@ func _physics_process(delta: float) -> void:
 					_state_timer = 0.0
 					_burst_remaining = 0
 					_pass_heading = new_fwd
+					_cancel_charging_beam_only()
 
 		AIState.FLY_PAST:
 			# Streak straight past the player out to breakaway_distance before looping
-			var fly_dir := (_pass_heading + sep_steer * 0.25).normalized()
-			var target_rot := fly_dir.angle() + PI * 0.5
-			var angle_diff := angle_difference(rotation, target_rot)
-			turn_delta = clampf(angle_diff, -turn_speed * 0.55 * delta, turn_speed * 0.55 * delta)
-			rotation += turn_delta
-			desired_speed = fly_past_speed
+			if _beam_trajectory_locked:
+				rotation = _locked_beam_rotation
+				turn_delta = 0.0
+				desired_speed = attack_speed * beam_charge_speed_mult
+			else:
+				var fly_dir := (_pass_heading + sep_steer * 0.25).normalized()
+				var target_rot := fly_dir.angle() + PI * 0.5
+				var angle_diff := angle_difference(rotation, target_rot)
+				turn_delta = clampf(angle_diff, -turn_speed * 0.55 * delta, turn_speed * 0.55 * delta)
+				rotation += turn_delta
+				desired_speed = fly_past_speed
 
 			var new_fwd := -transform.y
 			var cleared_behind := (dist >= breakaway_distance) and (dir_to_target.dot(new_fwd) < -0.20)
@@ -312,20 +379,26 @@ func _physics_process(delta: float) -> void:
 			var angle_diff := angle_difference(rotation, target_rot)
 			var min_sweep_rad := deg_to_rad(loop_min_sweep_deg)
 
-			if _loop_angle_accum < min_sweep_rad:
-				turn_delta = _loop_side * loop_turn_speed * delta
+			if _beam_trajectory_locked:
+				rotation = _locked_beam_rotation
+				turn_delta = 0.0
+				desired_speed = attack_speed * beam_charge_speed_mult
 			else:
-				turn_delta = clampf(angle_diff, -turn_speed * 0.90 * delta, turn_speed * 0.90 * delta)
+				if _loop_angle_accum < min_sweep_rad:
+					turn_delta = _loop_side * loop_turn_speed * delta
+				else:
+					turn_delta = clampf(angle_diff, -turn_speed * 0.90 * delta, turn_speed * 0.90 * delta)
 
-			rotation += turn_delta
-			_loop_angle_accum += absf(turn_delta)
-			desired_speed = loop_speed
+				rotation += turn_delta
+				_loop_angle_accum += absf(turn_delta)
+				desired_speed = loop_speed
 
 			if (_loop_angle_accum >= min_sweep_rad and absf(angle_diff) <= deg_to_rad(reengage_angle_deg)) \
 				or _state_timer >= 5.0:
 				state = AIState.ATTACK_RUN
 				_state_timer = 0.0
 				_burst_started_this_run = false
+				_volleys_fired_this_run = 0
 				_burst_remaining = 0
 
 	_process_burst_fire(delta, dist, dir_to_target)
@@ -339,7 +412,10 @@ func _physics_process(delta: float) -> void:
 		var lat_spd := velocity.dot(right_axis)
 		var accel_step := 1.0 - exp(-throttle_responsiveness * delta)
 		fwd_spd = lerpf(fwd_spd, minf(desired_speed, max_speed), accel_step)
-		lat_spd *= exp(-lateral_grip * delta)
+		if _beam_trajectory_locked:
+			lat_spd = 0.0
+		else:
+			lat_spd *= exp(-lateral_grip * delta)
 		velocity = fwd_axis * fwd_spd + right_axis * lat_spd
 		if velocity.length() > max_speed:
 			velocity = velocity.normalized() * max_speed
@@ -444,6 +520,30 @@ func _spawn_projectile_at(spawn_pos: Vector2, dir: Vector2) -> void:
 		bl.speed = maxf(bl.speed, ship_fwd_spd + bl.min_speed_above_shooter)
 		get_tree().current_scene.add_child(bl)
 		bl.global_position = spawn_pos
+	elif proj is PlasmaNukeProjectile:
+		var pn := proj as PlasmaNukeProjectile
+		pn.speed = aoe_projectile_speed
+		pn.blast_radius = aoe_blast_radius
+		pn.center_damage = aoe_center_damage
+		pn.edge_damage_ratio = aoe_edge_damage_ratio
+		pn.blast_knockback = aoe_blast_knockback
+		pn.explosion_duration = aoe_explosion_duration
+		pn.hit_mask = enemy_weapon_hit_mask
+		pn.max_travel_distance = _compute_aoe_travel_distance(spawn_pos)
+		get_tree().current_scene.add_child(pn)
+		pn.launch(spawn_pos, fire_dir, self)
+	elif proj is MagNukeProjectile:
+		var mn := proj as MagNukeProjectile
+		mn.speed = aoe_projectile_speed
+		mn.blast_radius = aoe_blast_radius
+		mn.center_damage = aoe_center_damage
+		mn.edge_damage_ratio = aoe_edge_damage_ratio
+		mn.blast_knockback = aoe_blast_knockback
+		mn.explosion_duration = aoe_explosion_duration
+		mn.hit_mask = enemy_weapon_hit_mask
+		mn.max_travel_distance = _compute_aoe_travel_distance(spawn_pos)
+		get_tree().current_scene.add_child(mn)
+		mn.launch(spawn_pos, fire_dir, self)
 	elif proj is EnemyProjectile:
 		var ep := proj as EnemyProjectile
 		ep.shooter = self
@@ -482,6 +582,8 @@ func take_damage(amount: float) -> void:
 
 	if _damage_mat != null:
 		_damage_mat.set_shader_parameter("health_ratio", hp_ratio)
+	if _hp_bar != null:
+		_hp_bar.call(&"set_health", health, max_health, true)
 
 	var tween := create_tween()
 	sprite.modulate = Color(1.75, 1.20, 1.0, 1.0)
@@ -498,6 +600,9 @@ func _begin_death_sequence() -> void:
 	_is_dying = true
 	state = AIState.DYING
 	_burst_remaining = 0
+	_abort_mounted_beam()
+	if _hp_bar != null:
+		_hp_bar.call(&"hide_bar")
 	destroyed.emit(self)
 
 	for child in get_children():
@@ -526,10 +631,10 @@ func _begin_death_sequence() -> void:
 		_start_drift_phase()
 	elif roll < drift_death_chance + extended_death_chance:
 		_next_after_explode = "drift"
-		_start_explosion_phase(explosion_duration, false)
+		_start_explosion_phase(explosion_duration * 0.65, false)
 	else:
 		_next_after_explode = "breakup"
-		_start_explosion_phase(explosion_duration, true)
+		_shatter_into_debris()
 
 
 func _start_drift_phase() -> void:
@@ -540,51 +645,46 @@ func _start_drift_phase() -> void:
 		_damage_mat.set_shader_parameter("explosion_progress", 0.0)
 		_damage_mat.set_shader_parameter("drift_burn", 1.0)
 		var char_tween := create_tween()
-		char_tween.tween_method(
-			func(v: float) -> void:
-				if is_instance_valid(_damage_mat):
-					_damage_mat.set_shader_parameter("char_amount", v),
-			0.35,
-			0.92,
-			0.22
-		)
+		char_tween.tween_method(_set_damage_char, 0.35, 0.92, 0.22)
 
 
 func _start_explosion_phase(duration: float, is_final: bool) -> void:
-	_death_phase = "final_exploding" if is_final else "exploding"
+	if is_final:
+		_shatter_into_debris()
+		return
+
+	_death_phase = "exploding"
 	_spawn_or_flare_death_light(duration)
 
 	if _damage_mat != null:
 		_sync_explosion_uniforms()
 		_damage_mat.set_shader_parameter("seed", randf() * 99.0 + 1.0)
 		var tween := create_tween().set_parallel(true)
-		tween.tween_method(
-			func(v: float) -> void:
-				if is_instance_valid(_damage_mat):
-					_damage_mat.set_shader_parameter("char_amount", v),
-			0.25 if not is_final else 0.90,
-			0.95,
-			duration * 0.45
-		)
-		tween.tween_method(
-			func(v: float) -> void:
-				if is_instance_valid(_damage_mat):
-					_damage_mat.set_shader_parameter("explosion_progress", v),
-			0.002,
-			1.0,
-			duration
-		).set_trans(Tween.TRANS_LINEAR)
-		tween.finished.connect(func() -> void:
-			if not is_instance_valid(self):
-				return
-			if is_final or _next_after_explode == "breakup":
-				_shatter_into_debris()
-			else:
-				_next_after_explode = "breakup"
-				_start_drift_phase()
-		)
+		tween.tween_method(_set_damage_char, 0.25, 0.95, duration * 0.45)
+		tween.tween_method(_set_damage_explosion_progress, 0.002, 1.0, duration).set_trans(Tween.TRANS_LINEAR)
+		tween.finished.connect(_on_nonfinal_explosion_finished)
 	else:
+		_start_drift_phase()
+
+
+func _set_damage_char(v: float) -> void:
+	if is_instance_valid(_damage_mat):
+		_damage_mat.set_shader_parameter("char_amount", v)
+
+
+func _set_damage_explosion_progress(v: float) -> void:
+	if is_instance_valid(_damage_mat):
+		_damage_mat.set_shader_parameter("explosion_progress", v)
+
+
+func _on_nonfinal_explosion_finished() -> void:
+	if not is_instance_valid(self):
+		return
+	if _next_after_explode == "breakup":
 		_shatter_into_debris()
+	else:
+		_next_after_explode = "breakup"
+		_start_drift_phase()
 
 
 func _process_death(delta: float) -> void:
@@ -603,7 +703,7 @@ func _process_death(delta: float) -> void:
 	if _death_phase == "drifting":
 		_drift_traveled += step.length()
 		if _drift_traveled >= _drift_target_dist:
-			_start_explosion_phase(explosion_duration * 0.72, true)
+			_shatter_into_debris()
 
 
 func _emit_hull_smoke(allow_fire: bool, puff_scale: float = 1.0) -> void:
@@ -629,15 +729,29 @@ func _spawn_or_flare_death_light(duration: float) -> void:
 
 
 func _shatter_into_debris() -> void:
-	ShipWreckage.spawn_wreckage(
-		get_tree().current_scene,
-		sprite,
-		global_position,
-		global_rotation,
-		_locked_velocity,
-		debris_chunk_count,
-		small_debris_count
-	)
+	if _death_phase == "shattered":
+		return
+	_death_phase = "shattered"
+	var fx_parent: Node = get_tree().current_scene if get_tree() != null else null
+	if fx_parent != null:
+		ShipWreckage.spawn_plasma_explosion(
+			fx_parent,
+			global_position,
+			death_blast_radius,
+			death_explosion_duration,
+			death_spark_count,
+			death_light_energy,
+			death_shake_strength
+		)
+		ShipWreckage.spawn_wreckage(
+			fx_parent,
+			sprite,
+			global_position,
+			global_rotation,
+			_locked_velocity,
+			debris_chunk_count,
+			small_debris_count
+		)
 	queue_free()
 
 
@@ -650,3 +764,126 @@ func _find_player() -> void:
 	var root := get_tree().current_scene
 	if root != null:
 		target = root.find_child("PlayerShip", true, false) as Node2D
+# ------------------------------------------------------------------------------
+# BEAM & AOE CANNON HELPERS (LASER & BOMBER ENEMY VARIANTS)
+# ------------------------------------------------------------------------------
+func _is_beam_weapon() -> bool:
+	return weapon_mode == WeaponMode.RAIL_LASER_BEAM or weapon_mode == WeaponMode.PLASMA_LASER_BEAM
+
+
+func _setup_mounted_beam() -> void:
+	if not _is_beam_weapon() or beam_scene == null:
+		return
+
+	var parent_mount: Node2D = _muzzles[0] if not _muzzles.is_empty() else self
+	var inst := beam_scene.instantiate() as Node2D
+	if inst == null:
+		return
+
+	inst.name = "MountedEnemyBeam"
+	inst.position = Vector2.ZERO if parent_mount != self else Vector2(0.0, -24.0)
+	inst.z_index = 12
+
+	if inst is RailgunBeam:
+		var rb := inst as RailgunBeam
+		rb.auto_free_on_finish = false
+		rb.charge_duration = beam_charge_duration
+		rb.aim_lock_ratio = 0.74
+		rb.fire_duration = beam_fire_duration
+		rb.cooldown_duration = beam_cooldown_duration
+		rb.barrel_length = 8.0
+		rb.max_beam_length = beam_max_length
+		rb.canvas_width = 96.0
+		rb.beam_half_width = beam_half_width
+		rb.beam_hit_half_width = maxf(beam_half_width - 1.0, 4.0)
+		rb.damage_per_tick = beam_damage_per_tick
+		rb.hit_collision_mask = enemy_weapon_hit_mask
+		rb.telegraph_start_offset = 28.0
+		rb.knockback_impulse = 110.0
+	elif inst is PlasmaLaserBeam:
+		var plb := inst as PlasmaLaserBeam
+		plb.charge_duration = beam_charge_duration
+		plb.fire_duration = beam_fire_duration
+		plb.fade_duration = 0.14
+		plb.charge_arc_deg = 44.0
+		plb.telegraph_length = 560.0
+		plb.max_beam_length = beam_max_length
+		plb.canvas_width = 56.0
+		plb.beam_half_width = beam_half_width
+		plb.damage_per_tick = beam_damage_per_tick
+		plb.hit_mask = enemy_weapon_hit_mask
+		plb.charge_ready.connect(_on_plasma_beam_charge_ready)
+
+	parent_mount.add_child(inst)
+	_mounted_beam = inst
+
+
+func _trigger_mounted_beam() -> void:
+	if _mounted_beam == null or not is_instance_valid(_mounted_beam):
+		return
+	# Lock ship heading & beam trajectory the instant the shot is aimed — zero tracking after trigger
+	_locked_beam_rotation = rotation
+	_beam_trajectory_locked = true
+	var fwd_dir := -transform.y
+	velocity = fwd_dir * maxf(velocity.dot(fwd_dir), 0.0)
+	if _mounted_beam is RailgunBeam:
+		(_mounted_beam as RailgunBeam).start_charge(self)
+	elif _mounted_beam is PlasmaLaserBeam:
+		(_mounted_beam as PlasmaLaserBeam).begin_charge(self)
+
+
+func _on_plasma_beam_charge_ready() -> void:
+	if _is_dying or _mounted_beam == null or not is_instance_valid(_mounted_beam):
+		return
+	if _mounted_beam is PlasmaLaserBeam:
+		(_mounted_beam as PlasmaLaserBeam).release_fire()
+
+
+func _is_beam_busy() -> bool:
+	if _mounted_beam == null or not is_instance_valid(_mounted_beam):
+		return false
+	if _mounted_beam is RailgunBeam:
+		return (_mounted_beam as RailgunBeam).is_active()
+	if _mounted_beam is PlasmaLaserBeam:
+		return (_mounted_beam as PlasmaLaserBeam).is_busy()
+	return false
+
+
+func _is_beam_aim_locked() -> bool:
+	return _beam_trajectory_locked
+
+
+func _cancel_charging_beam_only() -> void:
+	if _mounted_beam == null or not is_instance_valid(_mounted_beam):
+		return
+	if _mounted_beam is RailgunBeam:
+		var rb := _mounted_beam as RailgunBeam
+		if rb.is_charging():
+			rb.abort(true)
+			_beam_trajectory_locked = false
+	elif _mounted_beam is PlasmaLaserBeam:
+		var plb := _mounted_beam as PlasmaLaserBeam
+		if not plb.is_firing():
+			plb.cancel_charge()
+			_beam_trajectory_locked = false
+
+
+func _abort_mounted_beam() -> void:
+	_beam_trajectory_locked = false
+	if _mounted_beam == null or not is_instance_valid(_mounted_beam):
+		return
+	if _mounted_beam is RailgunBeam:
+		(_mounted_beam as RailgunBeam).abort(true)
+	elif _mounted_beam is PlasmaLaserBeam:
+		var plb := _mounted_beam as PlasmaLaserBeam
+		plb.cancel_charge()
+		plb.visible = false
+		plb.set_physics_process(false)
+
+
+func _compute_aoe_travel_distance(spawn_pos: Vector2) -> float:
+	if not is_instance_valid(target):
+		return (aoe_min_range + aoe_max_range) * 0.5
+	var raw_dist: float = spawn_pos.distance_to(target.global_position)
+	var aim_pt: Vector2 = _get_low_lead_aim_position(raw_dist)
+	return clampf(spawn_pos.distance_to(aim_pt), aoe_min_range, aoe_max_range)

@@ -464,6 +464,7 @@ func _bake_minimap_markers() -> void:
 	_minimap_marker_cache["ringed_default"] = _make_single_color_marker_tex(
 		14, PLANET_SINGLE_COLORS["gas_giant"], Color(0, 0, 0, 0), true
 	)
+	_minimap_marker_cache["pirate_outpost"] = _make_red_skull_marker_tex()
 
 
 func _make_single_color_marker_tex(
@@ -496,6 +497,52 @@ func _make_single_color_marker_tex(
 				img.set_pixel(x, y, border_col)
 			elif with_donut_ring and dist >= ring_in and dist <= ring_out:
 				img.set_pixel(x, y, ring_col)
+
+	return ImageTexture.create_from_image(img)
+
+
+func _make_red_skull_marker_tex() -> ImageTexture:
+	const ROWS: PackedStringArray = [
+		"....OOOOO....",
+		"..OOHHHHHOO..",
+		".OHHRRRRRRDO.",
+		".OHRRRRRRRDO.",
+		".ORREEREERDO.",
+		".ORREEREERDO.",
+		".ORRRRERRRDO.",
+		"..ORRRRRRDO..",
+		"..OODDDDDOO..",
+		"...ORERERO...",
+		"...ODEDEDO...",
+		"...OOOOOOO...",
+		".............",
+	]
+	var h: int = ROWS.size()
+	var w: int = ROWS[0].length()
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.0, 0.0, 0.0, 0.0))
+
+	var col_outline := Color("#18050b")
+	var col_hi := Color("#ff8086")
+	var col_red := Color("#ff2a3c")
+	var col_dark := Color("#b81426")
+	var col_eye := Color("#10040a")
+
+	for y: int in range(h):
+		var row: String = ROWS[y]
+		for x: int in range(w):
+			var ch: String = row.substr(x, 1)
+			match ch:
+				"O":
+					img.set_pixel(x, y, col_outline)
+				"H":
+					img.set_pixel(x, y, col_hi)
+				"R":
+					img.set_pixel(x, y, col_red)
+				"D":
+					img.set_pixel(x, y, col_dark)
+				"E":
+					img.set_pixel(x, y, col_eye)
 
 	return ImageTexture.create_from_image(img)
 
@@ -1303,6 +1350,7 @@ func _draw_pixel_minimap() -> void:
 		var contacts: Array = radar_data.get("contacts", [])
 		var planet_contacts: Array = []
 		var moon_contacts: Array = []
+		var outpost_contacts: Array = []
 
 		for c in contacts:
 			var kind: String = str(c.get("kind", "planet"))
@@ -1312,6 +1360,8 @@ func _draw_pixel_minimap() -> void:
 				planet_contacts.append(c)
 			elif kind == "moon":
 				moon_contacts.append(c)
+			elif kind == "pirate_outpost":
+				outpost_contacts.append(c)
 			else:
 				var bp: Vector2 = (center + (c["pos"] - ship_pos) * px_per_unit).round()
 				if not clip_rect.grow(-2.0).has_point(bp):
@@ -1335,6 +1385,23 @@ func _draw_pixel_minimap() -> void:
 			var has_ring: bool = bool(c.get("has_ring", b_type == "gas_giant" or b_type == "gas_giant_vortex"))
 			var tex: Texture2D = _get_minimap_planet_texture(b_type, has_ring)
 			_draw_centered_texture_clipped(_base_canvas, tex, bp, clip_rect)
+
+		var skull_tex: Texture2D = _minimap_marker_cache.get("pirate_outpost", null) as Texture2D
+		for c_var: Variant in outpost_contacts:
+			var c: Dictionary = c_var as Dictionary
+			var bp: Vector2 = (center + ((c["pos"] as Vector2) - ship_pos) * px_per_unit).round()
+			if clip_rect.grow(-2.0).has_point(bp):
+				_draw_centered_texture_clipped(_base_canvas, skull_tex, bp, clip_rect)
+			elif int(c.get("system_seed", -1)) == _get_active_seed():
+				var edge_rect: Rect2 = clip_rect.grow(-6.0)
+				var delta_v: Vector2 = bp - center
+				if delta_v.length_squared() > 1.0:
+					var scale_x: float = (edge_rect.size.x * 0.5) / maxf(absf(delta_v.x), 0.001)
+					var scale_y: float = (edge_rect.size.y * 0.5) / maxf(absf(delta_v.y), 0.001)
+					var edge_pt: Vector2 = (center + delta_v * minf(scale_x, scale_y)).round()
+					var pulse_col := Color("#ff2a3c") if (int(floorf(_time * 3.0)) % 2 == 0) else Color("#ff7a82")
+					_draw_pixel_diamond(_base_canvas, edge_pt, 3, pulse_col)
+					_base_canvas.draw_rect(Rect2(edge_pt.x, edge_pt.y, 1, 1), Color("#18050b"), true)
 
 		for cluster in get_tree().get_nodes_in_group("manual_minimap_clusters"):
 			if not (cluster is Node2D):
@@ -1543,6 +1610,16 @@ func _draw_isometric_galaxy_base() -> void:
 						var m_axis_col := Color(COL_TEXT_CYAN, 0.75)
 						_base_canvas.draw_rect(Rect2(mf_buf.x - 1.0, mf_buf.y - m_lift, 2.0, m_lift + 1.0), m_axis_col, true)
 						_base_canvas.draw_rect(Rect2(mf_buf.x - 1.0, mf_buf.y - 1.0, 3.0, 2.0), m_axis_col, true)
+
+			if world_ref != null and world_ref.has_method(&"get_system_pirate_outposts"):
+				var sec_outposts: Array = world_ref.call(&"get_system_pirate_outposts", int(sec["system_seed"])) as Array
+				var iso_skull_tex: Texture2D = _minimap_marker_cache.get("pirate_outpost", null) as Texture2D
+				for op_var: Variant in sec_outposts:
+					var op: Dictionary = op_var as Dictionary
+					var op_world: Vector2 = star_world + (op["pos"] as Vector2)
+					var op_buf: Vector2 = _world_to_buf(op_world).round()
+					if map_clip.grow(-2.0).has_point(op_buf):
+						_draw_centered_texture_clipped(_base_canvas, iso_skull_tex, op_buf, map_clip)
 
 	# 4. Hovered Sector Glowing Thick Outline (2px)
 	if _hover_sector_idx >= 0 and _hover_sector_idx < _sectors.size():

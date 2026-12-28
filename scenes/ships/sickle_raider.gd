@@ -4,6 +4,7 @@ extends CharacterBody2D
 signal destroyed(enemy: SickleRaider)
 
 const DAMAGE_SHADER_PATH := "res://shaders/ship_damage_explosion.gdshader"
+const ENEMY_HP_BAR_SCRIPT := preload("res://scenes/ui/enemy_health_bar.gd")
 
 enum AIState { IDLE, PURSUE, STRAFE, DYING }
 
@@ -48,6 +49,13 @@ enum AIState { IDLE, PURSUE, STRAFE, DYING }
 @export var debris_chunk_count: int = 5
 @export var small_debris_count: int = 20
 
+@export_group("Plasma Death Explosion")
+@export var death_blast_radius: float = 128.0
+@export var death_explosion_duration: float = 0.86
+@export var death_spark_count: int = 36
+@export var death_light_energy: float = 5.4
+@export var death_shake_strength: float = 6.2
+
 @onready var sprite: Sprite2D = $Sprite2D
 @onready var muzzle: Marker2D = $Muzzle
 
@@ -61,6 +69,7 @@ var _strafe_switch_timer: float = 2.5
 var _bank_amount: float = 0.0
 
 var _damage_mat: ShaderMaterial = null
+var _hp_bar: Node2D = null
 var _is_dying: bool = false
 var _death_phase: String = ""
 var _locked_velocity: Vector2 = Vector2.ZERO
@@ -78,6 +87,7 @@ func _ready() -> void:
 	add_to_group("enemies")
 	_strafe_dir = 1.0 if randf() > 0.5 else -1.0
 	_setup_damage_shader()
+	_hp_bar = ENEMY_HP_BAR_SCRIPT.attach_to(self, self, max_health, Vector2(0.0, -68.0), &"hull", true)
 	_find_player()
 
 
@@ -246,6 +256,8 @@ func take_damage(amount: float) -> void:
 
 	if _damage_mat != null:
 		_damage_mat.set_shader_parameter("health_ratio", hp_ratio)
+	if _hp_bar != null:
+		_hp_bar.call(&"set_health", health, max_health, true)
 
 	var tween := create_tween()
 	sprite.modulate = Color(1.7, 1.25, 1.0, 1.0)
@@ -261,6 +273,8 @@ func take_damage(amount: float) -> void:
 func _begin_death_sequence() -> void:
 	_is_dying = true
 	state = AIState.DYING
+	if _hp_bar != null:
+		_hp_bar.call(&"hide_bar")
 	destroyed.emit(self)
 
 	if is_in_group("enemies"):
@@ -285,10 +299,10 @@ func _begin_death_sequence() -> void:
 		_start_drift_phase()
 	elif roll < drift_death_chance + extended_death_chance:
 		_next_after_explode = "drift"
-		_start_explosion_phase(explosion_duration, false)
+		_start_explosion_phase(explosion_duration * 0.65, false)
 	else:
 		_next_after_explode = "breakup"
-		_start_explosion_phase(explosion_duration, true)
+		_shatter_into_debris()
 
 
 func _start_drift_phase() -> void:
@@ -299,51 +313,46 @@ func _start_drift_phase() -> void:
 		_damage_mat.set_shader_parameter("explosion_progress", 0.0)
 		_damage_mat.set_shader_parameter("drift_burn", 1.0)
 		var char_tween := create_tween()
-		char_tween.tween_method(
-			func(v: float) -> void:
-				if is_instance_valid(_damage_mat):
-					_damage_mat.set_shader_parameter("char_amount", v),
-			0.35,
-			0.92,
-			0.22
-		)
+		char_tween.tween_method(_set_damage_char, 0.35, 0.92, 0.22)
 
 
 func _start_explosion_phase(duration: float, is_final: bool) -> void:
-	_death_phase = "final_exploding" if is_final else "exploding"
+	if is_final:
+		_shatter_into_debris()
+		return
+
+	_death_phase = "exploding"
 	_spawn_or_flare_death_light(duration)
 
 	if _damage_mat != null:
 		_sync_explosion_uniforms()
 		_damage_mat.set_shader_parameter("seed", randf() * 99.0 + 1.0)
 		var tween := create_tween().set_parallel(true)
-		tween.tween_method(
-			func(v: float) -> void:
-				if is_instance_valid(_damage_mat):
-					_damage_mat.set_shader_parameter("char_amount", v),
-			0.25 if not is_final else 0.90,
-			0.95,
-			duration * 0.45
-		)
-		tween.tween_method(
-			func(v: float) -> void:
-				if is_instance_valid(_damage_mat):
-					_damage_mat.set_shader_parameter("explosion_progress", v),
-			0.002,
-			1.0,
-			duration
-		).set_trans(Tween.TRANS_LINEAR)
-		tween.finished.connect(func() -> void:
-			if not is_instance_valid(self):
-				return
-			if is_final or _next_after_explode == "breakup":
-				_shatter_into_debris()
-			else:
-				_next_after_explode = "breakup"
-				_start_drift_phase()
-		)
+		tween.tween_method(_set_damage_char, 0.25, 0.95, duration * 0.45)
+		tween.tween_method(_set_damage_explosion_progress, 0.002, 1.0, duration).set_trans(Tween.TRANS_LINEAR)
+		tween.finished.connect(_on_nonfinal_explosion_finished)
 	else:
+		_start_drift_phase()
+
+
+func _set_damage_char(v: float) -> void:
+	if is_instance_valid(_damage_mat):
+		_damage_mat.set_shader_parameter("char_amount", v)
+
+
+func _set_damage_explosion_progress(v: float) -> void:
+	if is_instance_valid(_damage_mat):
+		_damage_mat.set_shader_parameter("explosion_progress", v)
+
+
+func _on_nonfinal_explosion_finished() -> void:
+	if not is_instance_valid(self):
+		return
+	if _next_after_explode == "breakup":
 		_shatter_into_debris()
+	else:
+		_next_after_explode = "breakup"
+		_start_drift_phase()
 
 
 func _process_death(delta: float) -> void:
@@ -362,7 +371,7 @@ func _process_death(delta: float) -> void:
 	if _death_phase == "drifting":
 		_drift_traveled += step.length()
 		if _drift_traveled >= _drift_target_dist:
-			_start_explosion_phase(explosion_duration * 0.72, true)
+			_shatter_into_debris()
 
 
 func _emit_hull_smoke(allow_fire: bool, puff_scale: float = 1.0) -> void:
@@ -388,15 +397,29 @@ func _spawn_or_flare_death_light(duration: float) -> void:
 
 
 func _shatter_into_debris() -> void:
-	ShipWreckage.spawn_wreckage(
-		get_tree().current_scene,
-		sprite,
-		global_position,
-		global_rotation,
-		_locked_velocity,
-		debris_chunk_count,
-		small_debris_count
-	)
+	if _death_phase == "shattered":
+		return
+	_death_phase = "shattered"
+	var fx_parent: Node = get_tree().current_scene if get_tree() != null else null
+	if fx_parent != null:
+		ShipWreckage.spawn_plasma_explosion(
+			fx_parent,
+			global_position,
+			death_blast_radius,
+			death_explosion_duration,
+			death_spark_count,
+			death_light_energy,
+			death_shake_strength
+		)
+		ShipWreckage.spawn_wreckage(
+			fx_parent,
+			sprite,
+			global_position,
+			global_rotation,
+			_locked_velocity,
+			debris_chunk_count,
+			small_debris_count
+		)
 	queue_free()
 
 

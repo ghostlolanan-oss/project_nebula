@@ -28,6 +28,7 @@ var _ship_prev_pos: Dictionary = {}
 
 const MAX_RISING_PARTICLES: int = 150
 const DESTROYED_FIRE_LIGHT_BIT: int = 4 # CanvasItem light mask layer 3 (isolated glow onto destroyed parts)
+const PLASMA_EXPLOSION_SHADER_PATH := "res://shaders/plasma_nuke_explosion.gdshader"
 
 static var _debris_textures: Array[Texture2D] = []
 static var _smoke_sheet_tex: ImageTexture = null
@@ -36,6 +37,9 @@ static var _rising_smoke_sheet_tex: ImageTexture = null
 static var _rising_fire_sheet_tex: ImageTexture = null
 static var _chunk_flame_sheet_tex: ImageTexture = null
 static var _fire_glow_light_tex: GradientTexture2D = null
+static var _plasma_explosion_shader: Shader = null
+static var _spark_pixel_tex: ImageTexture = null
+static var _blast_light_tex: GradientTexture2D = null
 static var _active_rising_particles: int = 0
 static var _source_image_cache: Dictionary = {} # int(rid) -> { "bytes": PackedByteArray, "w": int, "h": int }
 
@@ -43,6 +47,7 @@ static var _source_image_cache: Dictionary = {} # int(rid) -> { "bytes": PackedB
 static func warm_up_assets() -> void:
 	_ensure_debris_textures()
 	_ensure_smoke_sheets()
+	_ensure_plasma_explosion_assets()
 
 
 static func warm_up_sprite(sprite: Sprite2D) -> void:
@@ -181,6 +186,66 @@ static func get_fire_glow_light_texture() -> GradientTexture2D:
 		tex.fill_to = Vector2(1.0, 0.5)
 		_fire_glow_light_tex = tex
 	return _fire_glow_light_tex
+
+
+static func _ensure_plasma_explosion_assets() -> void:
+	if _plasma_explosion_shader == null and ResourceLoader.exists(PLASMA_EXPLOSION_SHADER_PATH):
+		_plasma_explosion_shader = load(PLASMA_EXPLOSION_SHADER_PATH) as Shader
+	if _spark_pixel_tex == null:
+		var img := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+		img.set_pixel(0, 0, Color.WHITE)
+		_spark_pixel_tex = ImageTexture.create_from_image(img)
+	if _blast_light_tex == null:
+		var grad := Gradient.new()
+		grad.offsets = PackedFloat32Array([0.0, 0.28, 0.68, 1.0])
+		grad.colors = PackedColorArray([
+			Color(1.0, 1.0, 1.0, 1.0),
+			Color(1.0, 0.85, 0.45, 0.80),
+			Color(0.95, 0.35, 0.08, 0.25),
+			Color(0.0, 0.0, 0.0, 0.0),
+		])
+		var tex := GradientTexture2D.new()
+		tex.gradient = grad
+		tex.fill = GradientTexture2D.FILL_RADIAL
+		tex.fill_from = Vector2(0.5, 0.5)
+		tex.fill_to = Vector2(1.0, 0.5)
+		tex.width = 128
+		tex.height = 128
+		_blast_light_tex = tex
+
+
+## Spawns the full multi-stage Plasma Nuke pixel-art explosion animation (shockwave ring,
+## boiling fireball, smoke billows, radial sparks, blinding light flash & nearby camera shake).
+static func spawn_plasma_explosion(
+	parent_node: Node,
+	world_pos: Vector2,
+	blast_radius: float = 96.0,
+	duration: float = 0.78,
+	spark_count: int = 28,
+	light_energy: float = 4.6,
+	shake_strength: float = 4.5,
+	pixel_size: float = 2.0
+) -> void:
+	if parent_node == null or not is_instance_valid(parent_node):
+		return
+	_ensure_plasma_explosion_assets()
+
+	var fx := _PlasmaExplosionNode.new()
+	fx.name = "ShipPlasmaExplosionFX"
+	fx.z_index = 18
+	parent_node.add_child(fx)
+	fx.global_position = world_pos
+	fx.setup_explosion(
+		blast_radius,
+		duration,
+		spark_count,
+		light_energy,
+		shake_strength,
+		pixel_size,
+		_plasma_explosion_shader,
+		_spark_pixel_tex,
+		_blast_light_tex
+	)
 
 
 func _build_wreckage(
@@ -1267,3 +1332,127 @@ class _ChunkFlameSprite extends Sprite2D:
 			var steps := int(_accum)
 			_accum -= float(steps)
 			frame = (frame + steps) % maxi(hframes, 1)
+class _PlasmaExplosionNode extends Node2D:
+	var _exp_rect: ColorRect = null
+	var _exp_mat: ShaderMaterial = null
+	var _light: PointLight2D = null
+	var _duration: float = 0.78
+	var _light_duration: float = 0.68
+	var _light_scale_duration: float = 0.58
+	var _total_life: float = 0.86
+	var _start_energy: float = 4.6
+	var _start_scale: float = 2.6
+	var _end_scale: float = 4.2
+	var _age: float = 0.0
+
+	func setup_explosion(
+		blast_radius: float,
+		duration: float,
+		spark_count: int,
+		light_energy: float,
+		shake_strength: float,
+		pixel_size: float,
+		shader_res: Shader,
+		spark_tex: Texture2D,
+		light_tex: Texture2D
+	) -> void:
+		var eff_radius: float = clampf(blast_radius, 60.0, 240.0)
+		_duration = maxf(duration, 0.25)
+		_light_duration = _duration * 0.88
+		_light_scale_duration = _duration * 0.75
+		var radius_ratio: float = clampf(eff_radius / 155.0, 0.45, 1.35)
+		var spark_life: float = clampf(0.72 * radius_ratio, 0.45, 0.85)
+		_total_life = maxf(_duration, spark_life + 0.08)
+		_start_energy = light_energy
+		_start_scale = 3.8 * radius_ratio
+		_end_scale = 5.8 * radius_ratio
+
+		# 1. Multi-stage Plasma Nuke shader ColorRect
+		var canvas_px: float = maxf(ceilf(eff_radius * 2.45), 160.0)
+		_exp_rect = ColorRect.new()
+		_exp_rect.name = "PlasmaExplosionRect"
+		_exp_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_exp_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_exp_rect.size = Vector2(canvas_px, canvas_px)
+		_exp_rect.position = -Vector2(canvas_px, canvas_px) * 0.5
+		if shader_res != null:
+			_exp_mat = ShaderMaterial.new()
+			_exp_mat.shader = shader_res
+			_exp_mat.set_shader_parameter(&"canvas_pixels", canvas_px)
+			_exp_mat.set_shader_parameter(&"pixel_size", maxf(pixel_size, 1.0))
+			_exp_mat.set_shader_parameter(&"blast_radius_px", eff_radius)
+			_exp_mat.set_shader_parameter(&"progress", 0.0)
+			_exp_mat.set_shader_parameter(&"seed", randf() * 97.0 + 1.0)
+			_exp_rect.material = _exp_mat
+		add_child(_exp_rect)
+
+		# 2. Radial burst pixel sparks matching PlasmaNukeProjectile
+		if spark_count > 0:
+			var burst := CPUParticles2D.new()
+			burst.name = "BlastSparks"
+			burst.z_index = 1
+			burst.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			burst.texture = spark_tex
+			burst.one_shot = true
+			burst.explosiveness = 0.92
+			burst.amount = spark_count
+			burst.lifetime = spark_life
+			burst.spread = 180.0
+			burst.gravity = Vector2.ZERO
+			burst.initial_velocity_min = 95.0 * radius_ratio
+			burst.initial_velocity_max = 320.0 * radius_ratio
+			burst.damping_min = 140.0
+			burst.damping_max = 260.0
+			burst.scale_amount_min = 1.5
+			burst.scale_amount_max = 3.0
+			var b_ramp := Gradient.new()
+			b_ramp.offsets = PackedFloat32Array([0.0, 0.30, 0.70, 1.0])
+			b_ramp.colors = PackedColorArray([
+				Color(1.0, 0.99, 0.85, 1.0),
+				Color(1.0, 0.78, 0.20, 1.0),
+				Color(0.95, 0.30, 0.06, 0.80),
+				Color(0.25, 0.10, 0.10, 0.0),
+			])
+			burst.color_ramp = b_ramp
+			burst.emitting = true
+			add_child(burst)
+
+		# 3. Blinding warm PointLight2D flash
+		if _start_energy > 0.01 and light_tex != null:
+			_light = PointLight2D.new()
+			_light.name = "BlastFlashLight"
+			_light.texture = light_tex
+			_light.color = Color(1.0, 0.76, 0.30, 1.0)
+			_light.energy = _start_energy
+			_light.texture_scale = _start_scale
+			_light.blend_mode = Light2D.BLEND_MODE_ADD
+			_light.range_item_cull_mask = 3
+			add_child(_light)
+
+		# 4. Subtle distance-scaled camera shake on player if nearby
+		if shake_strength > 0.01 and get_tree() != null:
+			var player_node: Node = get_tree().get_first_node_in_group(&"player")
+			if player_node != null and is_instance_valid(player_node) and player_node is Node2D and player_node.has_method(&"add_camera_shake"):
+				var dist: float = (player_node as Node2D).global_position.distance_to(global_position)
+				if dist < 1200.0:
+					var falloff: float = clampf(1.0 - dist / 1200.0, 0.18, 1.0)
+					player_node.call(&"add_camera_shake", shake_strength * falloff)
+
+	func _process(delta: float) -> void:
+		_age += delta
+		var t_shader: float = clampf(_age / _duration, 0.0, 1.0)
+		if _exp_mat != null:
+			_exp_mat.set_shader_parameter(&"progress", t_shader)
+		if _exp_rect != null and _age >= _duration:
+			_exp_rect.visible = false
+
+		if _light != null and is_instance_valid(_light):
+			var t_e: float = clampf(_age / maxf(_light_duration, 0.01), 0.0, 1.0)
+			var decay: float = pow(2.0, -10.0 * t_e) if t_e < 1.0 else 0.0
+			_light.energy = _start_energy * decay
+			var t_s: float = clampf(_age / maxf(_light_scale_duration, 0.01), 0.0, 1.0)
+			var quad_out: float = 1.0 - (1.0 - t_s) * (1.0 - t_s)
+			_light.texture_scale = lerpf(_start_scale, _end_scale, quad_out)
+
+		if _age >= _total_life:
+			queue_free()
